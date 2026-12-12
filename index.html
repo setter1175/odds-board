@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="claude:search" content="A phone-friendly sports odds board that shows live Polymarket prices and fair probabilities for NFL, NBA, college and soccer games, with optional sportsbook and Kalshi prices from The Odds API. Tap any price to load a boosted-odds EV calculator. Dark navy scoreboard look.">
+<title>Odds board</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1433">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b1433;--card:#121d45;--line:#24306060;--ink:#eef1fb;--mute:#9aa5cc;--good:#4fc1c6;--bad:#e8452c;--hi:#f7e463;--chip:#1b2757;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 "Red Hat Text",system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(230px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(8px + env(safe-area-inset-top)) 12px 6px;border-bottom:1px solid var(--line)}
+h1{font:800 20px/1.1 "Red Hat Display",sans-serif;margin:0;display:flex;align-items:center;gap:8px}
+h1 span{flex:1}
+button,input,select{font:inherit;color:inherit}
+.btn{background:var(--chip);border:1px solid #2c3a75;border-radius:10px;min-height:40px;padding:0 12px;cursor:pointer;font-size:14px}
+.btn:focus-visible,.tab:focus-visible,input:focus-visible{outline:2px solid var(--hi);outline-offset:1px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:8px 0 4px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:none;background:var(--chip);border:1px solid transparent;border-radius:999px;padding:8px 14px;min-height:40px;cursor:pointer}
+.tab[aria-pressed=true]{background:var(--hi);color:#0b1433;font-weight:700}
+.status{font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 12px}
+.status b{color:var(--ink);font-weight:500}
+.err{color:var(--bad)}
+main{padding:10px 10px 0;max-width:760px;margin:0 auto}
+.filter{display:flex;gap:8px;margin-bottom:10px}
+.filter input{flex:1;background:var(--card);border:1px solid #2c3a75;border-radius:10px;padding:8px 10px;font-size:16px;min-height:40px}
+.day{font:700 13px "Red Hat Display";color:var(--mute);margin:14px 4px 6px}
+.game{background:var(--card);border-radius:14px;margin-bottom:10px;overflow:hidden}
+.gh{display:flex;align-items:baseline;gap:8px;padding:10px 12px 6px}
+.gh .t{font:700 16px "Red Hat Display";flex:1}
+.gh .k{font-size:13px;color:var(--mute);white-space:nowrap}
+.live{color:var(--hi);font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:7px 8px;text-align:right;white-space:nowrap}
+th{font-size:12px;color:var(--mute);font-weight:500}
+td:first-child,th:first-child{text-align:left;white-space:normal;padding-left:12px}
+tr.r{cursor:pointer;border-top:1px solid var(--line)}
+tr.r:active{background:#1b2757}
+.mk{font-size:11px;color:var(--mute);display:block}
+.ev{font-weight:700}
+.pos{color:var(--good)}.neg{color:var(--bad)}
+.bk{font-size:11px;color:var(--mute);display:block}
+.more{display:flex;gap:8px;padding:6px 12px 10px}
+.more .btn{min-height:34px;font-size:13px}
+.ladder{padding:0 0 8px}
+.ladder table{font-size:13px}
+.empty{color:var(--mute);padding:30px 10px;text-align:center}
+#calc{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#0e1838;border-top:2px solid var(--hi);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+#calc .row{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+#calc label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:2px;flex:1 1 70px}
+#calc input{background:var(--card);border:1px solid #2c3a75;border-radius:8px;padding:6px 8px;font-size:16px;width:100%;min-height:40px}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;background:var(--chip);border:1px solid transparent;border-radius:999px;min-height:36px;padding:0 12px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--hi);color:#0b1433;font-weight:700}
+.out{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:14px}
+.out b{font:800 18px "Red Hat Display"}
+#calcHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:13px;color:var(--mute)}
+#calcHead span{color:var(--ink);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#calc.min .body{display:none}
+dialog{background:var(--card);color:var(--ink);border:1px solid #2c3a75;border-radius:14px;width:min(520px,94vw);padding:16px}
+dialog::backdrop{background:#000a}
+dialog label{display:block;margin:10px 0 4px;font-size:13px;color:var(--mute)}
+dialog input,dialog select{width:100%;background:var(--bg);border:1px solid #2c3a75;border-radius:8px;padding:8px;font-size:16px}
+dialog p{font-size:13px;color:var(--mute);margin:6px 0}
+dialog a{color:var(--good)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>Odds board</span>
+    <button class="btn" id="pullBooks" type="button">Pull books</button>
+    <button class="btn" id="openSet" type="button" aria-label="Settings">⚙︎</button>
+  </h1>
+  <div class="tabs" id="tabs" role="toolbar" aria-label="Leagues"></div>
+  <div class="status" id="status">Loading…</div>
+</header>
+<main>
+  <div class="filter"><input id="q" type="search" placeholder="Filter teams" autocomplete="off" aria-label="Filter teams"></div>
+  <div id="list"><div class="empty">Loading Polymarket…</div></div>
+</main>
+
+<section id="calc" aria-label="Boost calculator">
+  <div id="calcHead"><span id="calcWhat">Boost calculator. Tap any price to load it.</span><button class="chip" id="calcMin" type="button">Hide</button></div>
+  <div class="body">
+    <div class="row">
+      <label>Book odds<input id="cOdds" inputmode="text" value="+150" autocomplete="off"></label>
+      <label>Fair %<input id="cFair" inputmode="decimal" value="" placeholder="e.g. 42" autocomplete="off"></label>
+      <label>Stake $<input id="cStake" inputmode="decimal" value="100" autocomplete="off"></label>
+      <label>Boost %<input id="cBoost" inputmode="decimal" value="0" autocomplete="off"></label>
+    </div>
+    <div class="chips" style="margin-top:8px" id="bchips"></div>
+    <div class="out" id="cOut"></div>
+  </div>
+</section>
+
+<dialog id="set">
+  <form method="dialog" id="setForm">
+    <h1 style="font-size:18px">Settings</h1>
+    <label for="sKey">The Odds API key</label>
+    <input id="sKey" type="password" autocomplete="off" placeholder="Paste key (stored only in this browser)">
+    <p>Get one at <a href="https://the-odds-api.com" target="_blank" rel="noopener">the-odds-api.com</a>. Each "Pull books" for one league costs 3 credits.</p>
+    <label for="sBooks">Books (comma separated, up to 10 per 3 credits)</label>
+    <input id="sBooks" autocomplete="off">
+    <p>Keys: fanatics, fanduel, draftkings, kalshi, polymarket, polymarket_us, novig, prophetx, betmgm, williamhill_us, espnbet, betrivers, hardrockbet. Fanatics needs a paid Odds API plan.</p>
+    <label for="sAuto">Auto-pull books (uses credits)</label>
+    <select id="sAuto"><option value="0">Off (tap Pull books)</option><option value="60">Every 60s</option><option value="120">Every 2 min</option><option value="300">Every 5 min</option></select>
+    <label for="sPm">Polymarket refresh</label>
+    <select id="sPm"><option value="10">Every 10s</option><option value="15">Every 15s</option><option value="30">Every 30s</option><option value="60">Every 60s</option></select>
+    <label for="sHours">Show games starting within</label>
+    <select id="sHours"><option value="12">12 hours</option><option value="24">24 hours</option><option value="36">36 hours</option><option value="60">60 hours</option></select>
+    <div style="display:flex;gap:8px;margin-top:14px"><button class="btn" value="save" style="flex:1">Save</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+
+<script src="core.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = { get(k, d) { try { const v = localStorage.getItem('ob.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('ob.' + k, JSON.stringify(v)); } catch {} } };
+const BOOKNAMES = { draftkings:'DK', fanduel:'FD', fanatics:'Fanatics', kalshi:'Kalshi', polymarket:'PM', polymarket_us:'PM US', novig:'Novig', prophetx:'ProphetX', betmgm:'MGM', williamhill_us:'Caesars', espnbet:'ESPN', betrivers:'BetRivers', hardrockbet:'HardRock', betopenly:'Openly' };
+const bn = k => BOOKNAMES[k] || k;
+
+const S = {
+  sport: store.get('sport', 'nba'),
+  key: store.get('key', ''),
+  books: store.get('books', 'fanatics,fanduel,draftkings,kalshi,polymarket,novig,prophetx,betmgm,williamhill_us,espnbet'),
+  auto: store.get('auto', 0), pmSec: store.get('pmSec', 15), hours: store.get('hours', 24),
+  boost: store.get('boost', 0),
+  pm: {}, odds: {}, oddsAt: {}, credits: store.get('credits', null), pmAt: null, pmErr: '', oddsErr: '', open: {}, busy: {},
+};
+
+// ---------- tabs ----------
+$('tabs').innerHTML = OB.SPORTS.map(s => `<button class="tab" type="button" data-s="${s.id}" aria-pressed="${s.id === S.sport}">${s.name}</button>`).join('');
+$('tabs').addEventListener('click', e => {
+  const b = e.target.closest('.tab'); if (!b) return;
+  S.sport = b.dataset.s; store.set('sport', S.sport);
+  for (const t of $('tabs').children) t.setAttribute('aria-pressed', t.dataset.s === S.sport);
+  render(); refreshPM(); maybeAutoBooks(true);
+});
+
+// ---------- data ----------
+const sport = () => OB.SPORTS.find(s => s.id === S.sport);
+async function refreshPM() {
+  const sp = sport();
+  if (S.busy[sp.id]) return; S.busy[sp.id] = true;
+  try {
+    const m = await OB.pmMarkets(sp, fetch, +S.hours);
+    S.pm[sp.id] = OB.pmGames(m, sp); S.pmAt = new Date(); S.pmErr = '';
+  } catch (e) { S.pmErr = String(e.message || e); }
+  S.busy[sp.id] = false; if (sp.id === S.sport) render();
+}
+async function pullBooks() {
+  const sp = sport();
+  if (!S.key) { openSettings(); return; }
+  $('pullBooks').textContent = 'Pulling…';
+  try {
+    const r = await OB.oddsPull(sp, S.key, S.books.split(',').map(s => s.trim()).filter(Boolean));
+    S.odds[sp.id] = r.events; S.oddsAt[sp.id] = new Date(); S.oddsErr = r.note || '';
+    if (r.remaining != null) { S.credits = r.remaining; store.set('credits', r.remaining); }
+  } catch (e) { S.oddsErr = String(e.message || e); }
+  $('pullBooks').textContent = 'Pull books';
+  render();
+}
+$('pullBooks').addEventListener('click', pullBooks);
+
+let pmTimer, bookTimer;
+function schedule() {
+  clearInterval(pmTimer); clearInterval(bookTimer);
+  pmTimer = setInterval(() => { if (!document.hidden) refreshPM(); }, S.pmSec * 1000);
+  if (+S.auto && S.key) bookTimer = setInterval(() => { if (!document.hidden) pullBooks(); }, S.auto * 1000);
+}
+function maybeAutoBooks(tabChange) {
+  if (+S.auto && S.key) { const t = S.oddsAt[S.sport]; if (!t || Date.now() - t > S.auto * 1000) pullBooks(); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshPM(); maybeAutoBooks(); } });
+
+// ---------- render ----------
+const ago = d => { if (!d) return 'never'; const s = Math.round((Date.now() - d) / 1000); return s < 60 ? s + 's ago' : Math.round(s / 60) + 'm ago'; };
+function status() {
+  const sp = sport(); const parts = [];
+  parts.push(`Polymarket <b>${ago(S.pmAt)}</b>`);
+  parts.push(S.key ? `Books <b>${ago(S.oddsAt[sp.id])}</b>` : 'Books: add Odds API key in ⚙︎');
+  if (S.credits != null) parts.push(`Credits left <b>${esc(S.credits)}</b>`);
+  if (S.pmErr) parts.push(`<span class="err">${esc(S.pmErr)}</span>`);
+  if (S.oddsErr) parts.push(`<span class="err">${esc(S.oddsErr)}</span>`);
+  $('status').innerHTML = parts.join('');
+}
+setInterval(status, 1000);
+
+let ROWS = {};
+function render() {
+  status();
+  const sp = sport();
+  const pm = S.pm[sp.id];
+  if (!pm) { $('list').innerHTML = '<div class="empty">Loading Polymarket…</div>'; return; }
+  const games = OB.merge(pm, S.odds[sp.id] || [], sp);
+  const q = $('q').value.trim().toLowerCase();
+  const shown = games.filter(g => !q || g.title.toLowerCase().includes(q));
+  if (!shown.length) { $('list').innerHTML = `<div class="empty">No ${esc(sp.name)} games in the next ${esc(S.hours)} hours.</div>`; return; }
+  ROWS = {};
+  let html = '', lastDay = '';
+  for (const g of shown) {
+    const day = g.start.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+    if (day !== lastDay) { html += `<div class="day">${esc(day)}</div>`; lastDay = day; }
+    html += gameHtml(g);
+  }
+  $('list').innerHTML = html;
+}
+
+function gameHtml(g) {
+  const time = g.start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const started = Date.now() > g.start;
+  let k = esc(time);
+  if (g.live && (g.live.live || (g.live.score && g.live.period !== 'NS'))) k = `<span class="live">LIVE ${esc(g.live.score)} ${esc(g.live.period)} ${esc(g.live.elapsed)}</span>`;
+  else if (g.live && g.live.ended) k = 'Final';
+  else if (started) k = `<span class="live">In play</span>`;
+  const rows = OB.rows(g);
+  let body = '';
+  let lastMk = '';
+  rows.forEach((r, i) => {
+    const id = g.key + '#' + i; ROWS[id] = { g, r };
+    const best = r.offers[0];
+    const fairAm = OB.fmtAm(OB.probToAm(r.fair));
+    const pmBuy = r.pmBuy == null ? '—' : OB.fmtAm(OB.probToAm(r.pmBuy));
+    let bestCell = '—';
+    if (best) {
+      const ev = best.ev == null ? '' : `<span class="ev ${best.ev >= 0 ? 'pos' : 'neg'}">${(best.ev * 100).toFixed(1)}%</span>`;
+      const ln = best.point != null && r.line != null && best.point !== r.line ? ` ${best.point > 0 && r.market === 'Spread' ? '+' : ''}${best.point}` : '';
+      bestCell = `${esc(OB.fmtAm(best.price))}${esc(ln)} ${ev}<span class="bk">${esc(bn(best.book))}${r.offers.length > 1 ? ' · ' + r.offers.length + ' books' : ''}</span>`;
+    }
+    body += `<tr class="r" data-id="${esc(id)}"><td>${r.market !== lastMk ? `<span class="mk">${esc(r.market)}</span>` : ''}${esc(OB.shortName(r.label))}</td>
+      <td>${esc(OB.fmtPct(r.fair))}<span class="bk">${esc(fairAm)}${r.src === 'books' ? ' · books' : ''}</span></td>
+      <td>${esc(pmBuy)}</td><td>${bestCell}</td></tr>`;
+    lastMk = r.market;
+  });
+  const open = S.open[g.key];
+  let extra = '';
+  if (open === 'lines') extra = laddersHtml(g);
+  if (open === 'books') extra = booksHtml(g, rows);
+  return `<article class="game"><div class="gh"><div class="t">${esc(g.title)}</div><div class="k">${k}</div></div>
+    <table><thead><tr><th></th><th>Fair</th><th>PM buy</th><th>Best book · EV</th></tr></thead><tbody>${body}</tbody></table>
+    <div class="more">${g.spreads.length || g.totals.length ? `<button class="btn" type="button" data-open="lines" data-g="${esc(g.key)}">${open === 'lines' ? 'Hide' : 'Alt'} lines</button>` : ''}
+    ${(g.offers || []).length ? `<button class="btn" type="button" data-open="books" data-g="${esc(g.key)}">${open === 'books' ? 'Hide' : 'All'} books</button>` : ''}
+    ${g.url ? `<a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(g.url)}" target="_blank" rel="noopener">PM ↗</a>` : ''}</div>${extra}</article>`;
+}
+
+function laddersHtml(g) {
+  const L = OB.ladders(g);
+  const a = OB.shortName(g.teams[0]), b = OB.shortName(g.teams[1]);
+  const sp = L.spreads.map(x => `<tr class="r" data-lad="s" data-g="${esc(g.key)}" data-line="${x.line}"><td>${esc(a)} ${x.line > 0 ? '+' : ''}${x.line}</td><td>${OB.fmtPct(x.pA)}</td><td>${OB.fmtAm(OB.probToAm(x.pA))}</td><td>${OB.fmtAm(OB.probToAm(1 - x.pA))}</td></tr>`).join('');
+  const to = L.totals.map(x => `<tr class="r" data-lad="t" data-g="${esc(g.key)}" data-line="${x.line}"><td>${x.line}</td><td>${OB.fmtPct(x.pOver)}</td><td>${OB.fmtAm(OB.probToAm(x.pOver))}</td><td>${OB.fmtAm(OB.probToAm(1 - x.pOver))}</td></tr>`).join('');
+  return `<div class="ladder">${sp ? `<table><thead><tr><th>Spread (PM mid)</th><th>${esc(a)} %</th><th>${esc(a)} fair</th><th>${esc(b)} fair</th></tr></thead><tbody>${sp}</tbody></table>` : ''}
+    ${to ? `<table><thead><tr><th>Total</th><th>Over %</th><th>Over fair</th><th>Under fair</th></tr></thead><tbody>${to}</tbody></table>` : ''}</div>`;
+}
+function booksHtml(g, rows) {
+  let h = '';
+  rows.forEach((r, i) => {
+    for (const o of r.offers) {
+      const id = g.key + '#' + i + '#' + o.book + '#' + o.point;
+      ROWS[id] = { g, r, o };
+      h += `<tr class="r" data-id="${esc(id)}"><td>${esc(OB.shortName(r.label))}${o.point != null && o.point !== r.line ? ' <span class="bk">at ' + esc(o.point) + '</span>' : ''}</td><td>${esc(bn(o.book))}</td><td>${esc(OB.fmtAm(o.price))}</td><td>${o.ev == null ? '—' : `<span class="ev ${o.ev >= 0 ? 'pos' : 'neg'}">${(o.ev * 100).toFixed(1)}%</span>`}</td></tr>`;
+    }
+  });
+  return `<div class="ladder"><table><thead><tr><th>Side</th><th>Book</th><th>Price</th><th>EV</th></tr></thead><tbody>${h}</tbody></table></div>`;
+}
+
+$('list').addEventListener('click', e => {
+  const ob = e.target.closest('[data-open]');
+  if (ob) { const k = ob.dataset.g; S.open[k] = S.open[k] === ob.dataset.open ? null : ob.dataset.open; render(); return; }
+  const lad = e.target.closest('tr[data-lad]');
+  if (lad) {
+    const g = (S.pm[S.sport] || []).find(x => x.key === lad.dataset.g); if (!g) return;
+    const line = +lad.dataset.line, x = OB.ladders(g)[lad.dataset.lad === 's' ? 'spreads' : 'totals'].find(y => y.line === line);
+    const p = lad.dataset.lad === 's' ? x.pA : x.pOver;
+    const label = lad.dataset.lad === 's' ? `${OB.shortName(g.teams[0])} ${line > 0 ? '+' : ''}${line}` : `Over ${line}`;
+    loadCalc(label + ' · ' + g.title, null, p); return;
+  }
+  const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+  const x = ROWS[tr.dataset.id]; if (!x) return;
+  const o = x.o || x.r.offers[0];
+  const price = o ? o.price : (x.r.pmBuy != null ? OB.probToAm(x.r.pmBuy) : null);
+  const fair = o && o.fair != null ? o.fair : x.r.fair;
+  loadCalc(`${OB.shortName(x.r.label)}${o && o.point != null && o.point !== x.r.line ? ' (' + o.point + ')' : ''} · ${o ? bn(o.book) : 'PM'} · ${x.g.title}`, price, fair);
+});
+$('q').addEventListener('input', render);
+
+// ---------- calculator ----------
+const BOOSTS = [0, 20, 25, 30, 50];
+function chips() { $('bchips').innerHTML = BOOSTS.map(b => `<button class="chip" type="button" data-b="${b}" aria-pressed="${+$('cBoost').value === b}">${b ? '+' + b + '%' : 'No boost'}</button>`).join(''); }
+$('bchips').addEventListener('click', e => { const c = e.target.closest('[data-b]'); if (!c) return; $('cBoost').value = c.dataset.b; store.set('boost', +c.dataset.b); calc(); });
+function loadCalc(what, price, fair) {
+  $('calcWhat').textContent = what;
+  if (price != null) $('cOdds').value = OB.fmtAm(price);
+  $('cFair').value = fair == null ? '' : (fair * 100).toFixed(1);
+  $('calc').classList.remove('min'); $('calcMin').textContent = 'Hide';
+  calc();
+}
+function calc() {
+  chips();
+  const am = parseFloat(String($('cOdds').value).replace(/[^\d.+-]/g, ''));
+  const out = $('cOut');
+  if (!isFinite(am) || Math.abs(am) < 100) { out.innerHTML = '<span class="err">Enter American odds like +150 or -120</span>'; return; }
+  const fairIn = parseFloat($('cFair').value); const fair = isFinite(fairIn) ? fairIn / 100 : null;
+  const stake = parseFloat($('cStake').value) || 0;
+  const r = OB.boost(am, parseFloat($('cBoost').value) || 0, fair, stake);
+  out.innerHTML = `<div>Boosted <b>${esc(OB.fmtAm(r.am))}</b></div><div>Break-even <b>${esc(OB.fmtPct(r.be))}</b></div>` +
+    (stake ? `<div>To win <b>$${r.toWin.toFixed(2)}</b></div>` : '') +
+    (fair != null ? `<div>EV <b class="${r.ev >= 0 ? 'pos' : 'neg'}">${(r.ev * 100).toFixed(1)}%${stake ? ' · $' + r.evUsd.toFixed(2) : ''}</b></div>` : '<div style="color:var(--mute)">Add fair % for EV</div>');
+}
+['cOdds', 'cFair', 'cStake', 'cBoost'].forEach(id => $(id).addEventListener('input', calc));
+$('cBoost').value = S.boost;
+$('calcMin').addEventListener('click', () => { const m = $('calc').classList.toggle('min'); $('calcMin').textContent = m ? 'Show' : 'Hide'; });
+calc();
+
+// ---------- settings ----------
+function openSettings() {
+  $('sKey').value = S.key; $('sBooks').value = S.books; $('sAuto').value = String(S.auto); $('sPm').value = String(S.pmSec); $('sHours').value = String(S.hours);
+  try { $('set').showModal(); } catch { $('set').setAttribute('open', ''); }
+}
+$('openSet').addEventListener('click', openSettings);
+$('set').addEventListener('close', () => {
+  if ($('set').returnValue !== 'save') return;
+  S.key = $('sKey').value.trim(); S.books = $('sBooks').value.replace(/\s+/g, ''); S.auto = +$('sAuto').value; S.pmSec = +$('sPm').value;
+  const hrsChanged = +$('sHours').value !== +S.hours; S.hours = +$('sHours').value;
+  store.set('key', S.key); store.set('books', S.books); store.set('auto', S.auto); store.set('pmSec', S.pmSec); store.set('hours', S.hours);
+  schedule(); if (hrsChanged) refreshPM(); render();
+});
+
+refreshPM(); schedule(); maybeAutoBooks();
+}
+</script>
+</body>
+</html>
