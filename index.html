@@ -60,7 +60,7 @@ tr.r:active{background:#1b2757}
 .cl .ml,.cl .sp,.cl .to{text-align:right;font-variant-numeric:tabular-nums}
 .cl .sp,.cl .to{color:var(--mute)}
 .edge{width:52px;text-align:right;line-height:1.1}.edge small{display:block;font-size:11px;color:var(--mute)}
-.warn{color:var(--hi)}
+.warn{color:var(--hi)}.dim{opacity:.55}.ev.dim{color:var(--mute)}
 .game{margin-bottom:6px;border-radius:12px}
 .game.open{outline:1px solid #2c3a75}
 .det{border-top:1px solid var(--line)}
@@ -148,6 +148,15 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = { get(k, d) { try { const v = localStorage.getItem('ob.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('ob.' + k, JSON.stringify(v)); } catch {} } };
+// EV label: green if 0-5%, yellow "check" above 5% (usually a stale or mismatched price), red if negative, grey if fair is low-confidence
+const evHtml = (o, r) => {
+  if (o.ev == null) return '';
+  const v = (o.ev * 100).toFixed(1) + '%';
+  if (o.stale) return `<span class="ev dim">${v} stale</span>`;
+  if (r && r.conf === 'low') return `<span class="ev dim">${v}?</span>`;
+  if (o.ev > 0.05) return `<span class="ev warn">${v} check</span>`;
+  return `<span class="ev ${o.ev >= 0 ? 'pos' : 'neg'}">${v}</span>`;
+};
 const BOOKNAMES = { draftkings:'DK', fanduel:'FD', fanatics:'Fanatics', kalshi:'Kalshi', polymarket:'PM', polymarket_us:'PM US', novig:'Novig', prophetx:'ProphetX', betmgm:'MGM', williamhill_us:'Caesars', espnbet:'ESPN', betrivers:'BetRivers', hardrockbet:'HardRock', betopenly:'Openly' };
 const bn = k => BOOKNAMES[k] || k;
 
@@ -209,6 +218,7 @@ function maybeAutoBooks(tabChange) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshPM(); maybeAutoBooks(); } });
 
 // ---------- render ----------
+const agoShort = t => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'now' : m < 60 ? m + 'm old' : Math.round(m / 60) + 'h old'; };
 const ago = d => { if (!d) return 'never'; const s = Math.round((Date.now() - d) / 1000); return s < 60 ? s + 's ago' : Math.round(s / 60) + 'm ago'; };
 function status() {
   const sp = sport(); const parts = [];
@@ -229,7 +239,8 @@ function render() {
   if (!pm) { $('list').innerHTML = '<div class="empty">Loading Polymarket…</div>'; return; }
   const games = OB.merge(pm, S.odds[sp.id] || [], sp);
   const q = $('q').value.trim().toLowerCase();
-  const shown = games.filter(g => !q || g.title.toLowerCase().includes(q));
+  const until = Date.now() + S.hours * 3600e3;
+  const shown = games.filter(g => g.start <= until && (!q || g.title.toLowerCase().includes(q)));
   if (!shown.length) { $('list').innerHTML = `<div class="empty">No ${esc(sp.name)} games in the next ${esc(S.hours)} hours.</div>`; return; }
   ROWS = {};
   let html = '', lastDay = '';
@@ -243,7 +254,8 @@ function render() {
 
 function edge(rows) {
   let best = null;
-  for (const r of rows) for (const o of r.offers) if (o.ev != null && (!best || o.ev > best.ev)) best = o;
+  // only trust edges where fair has a reference (PM or Pinnacle) and the book price is fresh
+  for (const r of rows) if (r.conf === 'high' || r.conf === 'med') for (const o of r.offers) if (o.ev != null && !o.stale && (!best || o.ev > best.ev)) best = o;
   return best;
 }
 function statusText(g) {
@@ -265,7 +277,7 @@ function compactHtml(g) {
   const open = S.exp[g.key];
   return `<article class="game${open ? ' open' : ''}"><button class="crow" type="button" data-exp="${esc(g.key)}" aria-expanded="${!!open}">
     <span class="tm">${statusText(g)}</span><span class="tbl">${lines}</span>
-    <span class="edge">${e && e.ev > 0 ? `<b class="pos">+${(e.ev * 100).toFixed(1)}%</b><small>${esc(bn(e.book))}</small>` : thin ? '<b class="warn">!</b>' : ''}</span></button>
+    <span class="edge">${e && e.ev > 0 ? `<b class="${e.ev > 0.05 ? 'warn' : 'pos'}">+${(e.ev * 100).toFixed(1)}%</b><small>${esc(bn(e.book))}${e.ev > 0.05 ? ' check' : ''}</small>` : thin ? '<b class="warn">!</b>' : ''}</span></button>
     ${open ? gameHtml(g, rows) : ''}</article>`;
 }
 function gameHtml(g, rows) {
@@ -284,12 +296,12 @@ function gameHtml(g, rows) {
     const pmBuy = r.pmBuy == null ? '—' : OB.fmtAm(OB.probToAm(r.pmBuy));
     let bestCell = '—';
     if (best) {
-      const ev = best.ev == null ? '' : `<span class="ev ${best.ev >= 0 ? 'pos' : 'neg'}">${(best.ev * 100).toFixed(1)}%</span>`;
+      const ev = evHtml(best, r);
       const ln = best.point != null && r.line != null && best.point !== r.line ? ` ${best.point > 0 && r.market === 'Spread' ? '+' : ''}${best.point}` : '';
       bestCell = `${esc(OB.fmtAm(best.price))}${esc(ln)} ${ev}<span class="bk">${esc(bn(best.book))}${r.offers.length > 1 ? ' · ' + r.offers.length + ' books' : ''}</span>`;
     }
     body += `<tr class="r" data-id="${esc(id)}"><td>${r.market !== lastMk ? `<span class="mk">${esc(r.market)}</span>` : ''}${esc(OB.shortName(r.label))}</td>
-      <td>${esc(OB.fmtPct(r.fair))}<span class="bk">${esc(fairAm)}${r.thin ? ' <b class="warn">!</b>' : ''}</span></td>
+      <td class="${r.conf === 'low' ? 'dim' : ''}">${esc(OB.fmtPct(r.fair))}<span class="bk">${esc(fairAm)}${r.thin ? ' <b class="warn">!</b>' : ''}${r.conf === 'low' ? ' low' : ''}</span></td>
       <td>${esc(pmBuy)}</td><td>${bestCell}</td></tr>`;
     lastMk = r.market;
   });
@@ -318,7 +330,7 @@ function booksHtml(g, rows) {
     for (const o of r.offers) {
       const id = g.key + '#' + i + '#' + o.book + '#' + o.point;
       ROWS[id] = { g, r, o };
-      h += `<tr class="r" data-id="${esc(id)}"><td>${esc(OB.shortName(r.label))}${o.point != null && o.point !== r.line ? ' <span class="bk">at ' + esc(o.point) + '</span>' : ''}</td><td>${esc(bn(o.book))}</td><td>${esc(OB.fmtAm(o.price))}</td><td>${o.ev == null ? '—' : `<span class="ev ${o.ev >= 0 ? 'pos' : 'neg'}">${(o.ev * 100).toFixed(1)}%</span>`}</td></tr>`;
+      h += `<tr class="r" data-id="${esc(id)}"><td>${esc(OB.shortName(r.label))}${o.point != null && o.point !== r.line ? ' <span class="bk">at ' + esc(o.point) + '</span>' : ''}</td><td>${esc(bn(o.book))}</td><td>${esc(OB.fmtAm(o.price))}</td><td>${o.ev == null ? '—' : evHtml(o, r)}<span class="bk">${o.at ? esc(agoShort(o.at)) : ''}</span></td></tr>`;
     }
   });
   return `<div class="ladder"><table><thead><tr><th>Side</th><th>Book</th><th>Price</th><th>EV</th></tr></thead><tbody>${h}</tbody></table></div>`;
@@ -327,7 +339,7 @@ function booksHtml(g, rows) {
 function srcNote(rows) {
   const r = rows.find(x => x.src && x.src !== 'PM' && x.src !== 'books') || rows.find(x => x.src);
   const t = rows.some(x => x.thin);
-  return `<p class="note">Fair: ${r ? esc(r.src.split('+').map(b => b === 'PM' ? 'Polymarket ($' + S.depth + ' depth)' : bn(b)).join(', ')) : 'none'}${t ? '. ! = thin Polymarket book, so weight it less.' : ''}</p>`;
+  return `<p class="note">Fair: ${r ? esc(r.src.split('+').map(b => b === 'PM' ? 'Polymarket ($' + S.depth + ' depth)' : bn(b)).join(', ')) : 'none'}${t ? '. ! = thin Polymarket book, so weight it less' : ''}${rows.some(x => x.conf === 'low') ? '. Low confidence: no Polymarket or Pinnacle price at this line, so EVs are shown grey and left out of Edge' : ''}.</p>`;
 }
 $('list').addEventListener('click', e => {
   const ex = e.target.closest('[data-exp]');

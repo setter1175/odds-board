@@ -308,19 +308,27 @@
     if (!parts.length) { const p = bookFair(g, market, name, point); return { p, src: p == null ? '' : 'books', parts: [] }; }
     return { p: parts.reduce((a, b) => a + b.p, 0) / parts.length, src: parts.map(x => x.book).join('+'), parts };
   }
+  // confidence of a fair price: high = PM or Pinnacle plus at least one more source;
+  // med = PM or Pinnacle alone; low = exchanges only or plain book consensus.
+  function conf(b) {
+    const ref = b.parts.some(x => x.book === 'PM' || x.book === 'pinnacle');
+    if (!b.parts.length) return b.p == null ? 'none' : 'low';
+    if (ref && b.parts.length >= 2) return 'high';
+    return ref ? 'med' : 'low';
+  }
 
   // build rows for one game: [{market,label,fair,fairSrc,pmBuy,best:{book,price,point,ev},offers:[...]}]
   function rows(g) {
     const out = [];
     const offersFor = (market, test) => g.offers ? g.offers.filter(o => o.market === market && test(o)) : [];
-    const rank = list => list.map(o => ({ ...o, ev: o.fair == null ? null : (1 - (o.push || 0)) * (o.fair * amToDec(o.price) - 1) }))
+    const rank = list => list.map(o => ({ ...o, stale: !!o.at && Date.now() - new Date(o.at) > (Date.now() > g.start ? 3 : 20) * 60e3, ev: o.fair == null ? null : (1 - (o.push || 0)) * (o.fair * amToDec(o.price) - 1) }))
       .sort((a, b) => (b.ev ?? -9) - (a.ev ?? -9) || amToDec(b.price) - amToDec(a.price));
     // moneyline
     const mlNames = g.ml ? g.ml.names : (g.offers || []).some(o => o.market === 'h2h' && o.name === 'Draw') ? [g.teams[0], 'Draw', g.teams[1]] : g.teams;
     mlNames.forEach((name, i) => {
       const b = blend(g, 'h2h', name, null, g.ml ? g.ml.fair[i] : null), fair = b.p;
       const offers = rank(offersFor('h2h', o => (name === 'Draw' ? o.name === 'Draw' : o.name !== 'Draw' && sameTeam(o.name, name))).map(o => ({ ...o, fair })));
-      out.push({ market: 'ML', label: name, fair, src: b.src, parts: b.parts, pmFair: g.ml ? g.ml.fair[i] : null, thin: g.ml ? g.ml.thin[i] : false, pmBuy: g.ml ? g.ml.buy[i] : null, offers });
+      out.push({ market: 'ML', label: name, fair, conf: conf(b), src: b.src, parts: b.parts, pmFair: g.ml ? g.ml.fair[i] : null, thin: g.ml ? g.ml.thin[i] : false, pmBuy: g.ml ? g.ml.buy[i] : null, offers });
     });
     // spreads: main PM line, plus any book lines
     const sp = g.mainSpread;
@@ -335,7 +343,7 @@
       const fairAt = (pt) => { const f = pmSpreadFair(g, team, pt); return { p: blend(g, 'spreads', team, pt, f ? f.p : null).p, push: f ? f.push || 0 : 0 }; };
       const offers = rank(offersFor('spreads', o => sameTeam(o.name, team) && o.point != null && Math.sign(o.point || 0.0001) === Math.sign(line || 0.0001)).map(o => { const f = fairAt(o.point); return { ...o, fair: f.p, push: f.push || 0 }; }));
       const b = blend(g, 'spreads', team, line, pmf ? pmf.p : null), fair = b.p;
-      out.push({ market: 'Spread', label: shortName(team) + ' ' + (line > 0 ? '+' : '') + line, team, line, fair, src: b.src, parts: b.parts, pmFair: pmf ? pmf.p : null, thin: pmf ? pmf.thin : false, pmBuy: pmf ? pmf.buy : null, offers });
+      out.push({ market: 'Spread', label: shortName(team) + ' ' + (line > 0 ? '+' : '') + line, team, line, fair, conf: conf(b), src: b.src, parts: b.parts, pmFair: pmf ? pmf.p : null, thin: pmf ? pmf.thin : false, pmBuy: pmf ? pmf.buy : null, offers });
     }
     // totals
     const tt = g.mainTotal;
@@ -345,7 +353,7 @@
       const fairAt = pt => { const f = pmTotalFair(g, side, pt); return { p: blend(g, 'totals', side, pt, f ? f.p : null).p, push: f ? f.push || 0 : 0 }; };
       const offers = rank(offersFor('totals', o => o.name === side && o.point != null).map(o => { const f = fairAt(o.point); return { ...o, fair: f.p, push: f.push || 0 }; }));
       const b = blend(g, 'totals', side, tline, pmf ? pmf.p : null), fair = b.p;
-      out.push({ market: 'Total', label: side + ' ' + tline, side, line: tline, fair, src: b.src, parts: b.parts, pmFair: pmf ? pmf.p : null, thin: pmf ? pmf.thin : false, pmBuy: pmf ? pmf.buy : null, offers });
+      out.push({ market: 'Total', label: side + ' ' + tline, side, line: tline, fair, conf: conf(b), src: b.src, parts: b.parts, pmFair: pmf ? pmf.p : null, thin: pmf ? pmf.thin : false, pmBuy: pmf ? pmf.buy : null, offers });
     }
     return out;
   }
@@ -371,5 +379,5 @@
     return t.length > 22 ? t.split(' ').slice(0, 2).join(' ') : t;
   }
 
-  root.OB = { opts: { blend: true }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
+  root.OB = { conf, opts: { blend: true }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
 })(typeof window !== 'undefined' ? window : globalThis);
