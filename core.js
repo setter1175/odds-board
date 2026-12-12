@@ -8,6 +8,7 @@
     { id: 'nfl', name: 'NFL', tag: 450, odds: 'americanfootball_nfl', soccer: false },
     { id: 'cfb', name: 'NCAAF', tag: 100351, odds: 'americanfootball_ncaaf', soccer: false },
     { id: 'cbb', name: 'NCAAM', tag: 102114, odds: 'basketball_ncaab', soccer: false },
+    { id: 'cwbb', name: 'NCAAW', tag: 102780, odds: 'basketball_wncaab', soccer: false },
     { id: 'epl', name: 'EPL', tag: 306, odds: 'soccer_epl', soccer: true },
     { id: 'lal', name: 'La Liga', tag: 780, odds: 'soccer_spain_la_liga', soccer: true },
     { id: 'sea', name: 'Serie A', tag: 101962, odds: 'soccer_italy_serie_a', soccer: true },
@@ -36,7 +37,7 @@
   const STOP = new Set(['fc', 'cf', 'afc', 'sc', 'ac', 'ssc', 'the', 'de', 'cd', 'ud', 'rc', 'rcd', 'sv', 'vfb', 'vfl', 'tsg', 'bsc', '1', 'as', 'ogc', 'losc', 'stade', 'club', 'real', 'st', 'state', 'university']);
   function toks(name) {
     return String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-      .replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+      .replace(/\(w\)/g, ' ').replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
   }
   function sameTeam(a, b) {
     const A = toks(a), B = toks(b);
@@ -89,14 +90,14 @@
       const key = baseSlug(ev.slug || m.slug);
       let g = games.get(key);
       if (!g) {
-        const title = String(ev.title || m.question || '').replace(/ - More Markets$/, '');
+        const title = String(ev.title || m.question || '').replace(/ - More Markets$/, '').replace(/\s*\(W\)$/, '');
         const teams = title.split(/\s+vs\.?\s+/i);
         g = { key, sport: sport.id, title, teams: teams.length === 2 ? teams : [title, ''], start: null,
           live: null, ml: null, mlRaw: [], spreads: [], totals: [], url: 'https://polymarket.com/event/' + key };
         games.set(key, g);
       }
       if (!ev.slug || !/-more-markets$/.test(ev.slug)) {
-        if (ev.title && !g.titleFixed) { const t = ev.title.split(/\s+vs\.?\s+/i); if (t.length === 2) { g.teams = t; g.title = ev.title; g.titleFixed = true; } }
+        if (ev.title && !g.titleFixed) { ev.title = ev.title.replace(/\s*\(W\)$/, ''); const t = ev.title.split(/\s+vs\.?\s+/i); if (t.length === 2) { g.teams = t; g.title = ev.title; g.titleFixed = true; } }
       }
       const st = m.gameStartTime ? new Date(m.gameStartTime.replace(' ', 'T').replace(/\+00$/, 'Z')) : new Date(ev.startTime || m.endDate);
       if (!g.start || st < g.start) g.start = st;
