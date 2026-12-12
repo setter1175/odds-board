@@ -105,43 +105,93 @@
       const ok = bid != null && ask != null && bid > 0 && ask < 1 && ask > bid && m.acceptingOrders !== false;
       const mid = ok ? (bid + ask) / 2 : null;
       const outs = parse(m.outcomes);
-      const rec = { bid: ok ? bid : null, ask: ok ? ask : null, mid, width: ok ? ask - bid : 1, liq: +m.liquidityNum || 0 };
+      const rec = { bid: ok ? bid : null, ask: ok ? ask : null, mid, width: ok ? ask - bid : 1, liq: +m.liquidityNum || 0, tok: parse(m.clobTokenIds)[0] };
       const t = m.sportsMarketType;
       if (t === 'moneyline') g.mlRaw.push({ ...rec, outs, title: m.groupItemTitle || '' });
       else if (t === 'spreads') g.spreads.push({ ...rec, team: outs[0], other: outs[1], line: +m.line });
       else if (t === 'totals') g.totals.push({ ...rec, line: +m.line });
     }
-    for (const g of games.values()) {
-      // moneyline
-      if (sport.soccer && g.mlRaw.length >= 2) {
-        const pick = name => g.mlRaw.find(x => name === 'draw' ? /^draw/i.test(x.title) : (!/^draw/i.test(x.title) && sameTeam(x.title, name)));
-        const sides = [pick(g.teams[0]), pick('draw'), pick(g.teams[1])];
-        if (sides.every(Boolean)) {
-          const sum = sides.reduce((s, x) => s + (x.mid || 0), 0);
-          g.ml = { names: [g.teams[0], 'Draw', g.teams[1]],
-            fair: sides.map(x => (x.mid && sum ? x.mid / sum : null)),
-            buy: sides.map(x => x.ask), width: Math.max(...sides.map(x => x.width)) };
-        }
-      } else if (g.mlRaw.length) {
-        const x = g.mlRaw[0];
-        if (x.outs.length === 2) {
-          g.teams = [x.outs[0], x.outs[1]];
-          g.ml = { names: x.outs, fair: x.mid == null ? [null, null] : [x.mid, 1 - x.mid],
-            buy: [x.ask, x.bid == null ? null : 1 - x.bid], width: x.width };
-        }
-      }
-      delete g.mlRaw;
-      g.mainSpread = pickMain(g.spreads);
-      g.mainTotal = pickMain(g.totals);
-    }
+    for (const g of games.values()) finalize(g, sport);
     return [...games.values()].filter(g => g.ml || g.spreads.length || g.totals.length).sort((a, b) => a.start - b.start);
+  }
+
+  function finalize(g, sport) {
+    g.ml = null;
+    if (sport.soccer && g.mlRaw.length >= 2) {
+      const pick = name => g.mlRaw.find(x => name === 'draw' ? /^draw/i.test(x.title) : (!/^draw/i.test(x.title) && sameTeam(x.title, name)));
+      const sides = [pick(g.teams[0]), pick('draw'), pick(g.teams[1])];
+      if (sides.every(Boolean)) {
+        const sum = sides.reduce((s, x) => s + (x.mid || 0), 0);
+        g.ml = { names: [g.teams[0], 'Draw', g.teams[1]],
+          fair: sides.map(x => (x.mid && sum ? x.mid / sum : null)),
+          buy: sides.map(x => x.ask), thin: sides.map(x => !!x.thin), width: Math.max(...sides.map(x => x.width)) };
+      }
+    } else if (g.mlRaw.length) {
+      const x = g.mlRaw[0];
+      if (x.outs.length === 2) {
+        g.teams = [x.outs[0], x.outs[1]];
+        g.ml = { names: x.outs, fair: x.mid == null ? [null, null] : [x.mid, 1 - x.mid],
+          buy: [x.ask, x.bid == null ? null : 1 - x.bid], thin: [!!x.thin, !!x.thin], width: x.width };
+      }
+    }
+    g.mainSpread = pickMain(g.spreads);
+    g.mainTotal = pickMain(g.totals);
+  }
+
+  // Walk the CLOB order book for a $usd order on each main-market token.
+  // Replaces top-of-book bid/ask with the average fill price for that size; mid becomes the depth mid.
+  function fillAvg(levels, usd, side) {
+    // levels: best first. buy side spends usd; sell side receives usd
+    let spent = 0, shares = 0;
+    for (const l of levels) {
+      const pr = +l.price, sz = +l.size;
+      const cost = side === 'ask' ? pr * sz : pr * sz;
+      if (spent + cost >= usd) { const need = (usd - spent) / pr; shares += need; spent = usd; break; }
+      spent += cost; shares += sz;
+    }
+    return spent >= usd - 1e-6 && shares > 0 ? spent / shares : null;
+  }
+  async function pmDepth(games, sport, usd = 500, fetchFn = fetch) {
+    const recs = [];
+    for (const g of games) {
+      for (const x of g.mlRaw) recs.push(x);
+      const sp = pickMain(g.spreads), tt = pickMain(g.totals);
+      if (sp) recs.push(sp); if (tt) recs.push(tt);
+    }
+    const want = recs.filter(r => r.tok && r.top == null && r.bid != null);
+    const chunks = [];
+    for (let i = 0; i < want.length; i += 100) chunks.push(want.slice(i, i + 100));
+    const books = {};
+    await Promise.all(chunks.map(async c => {
+      const r = await fetchFn('https://clob.polymarket.com/books', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(c.map(x => ({ token_id: x.tok }))) });
+      if (!r.ok) throw new Error('Polymarket book HTTP ' + r.status);
+      for (const b of await r.json()) books[b.asset_id] = b;
+    }));
+    for (const x of want) {
+      const b = books[x.tok]; if (!b) continue;
+      const bids = [...b.bids].sort((p, q) => q.price - p.price), asks = [...b.asks].sort((p, q) => p.price - q.price);
+      if (!bids.length || !asks.length) continue;
+      const tb = +bids[0].price, ta = +asks[0].price;
+      const ab = fillAvg(bids, usd), aa = fillAvg(asks, usd, 'ask');
+      x.top = { bid: x.bid, ask: x.ask, mid: x.mid };
+      x.touch = { bid: tb, ask: ta, bidUsd: tb * +bids[0].size, askUsd: ta * +asks[0].size };
+      if (ab == null || aa == null) { x.thin = 'unfillable'; x.bid = ab ?? x.bid; x.ask = aa ?? x.ask; }
+      else {
+        x.bid = ab; x.ask = aa; x.mid = (ab + aa) / 2; x.width = aa - ab;
+        x.thin = (aa - ta > 0.015 || tb - ab > 0.015) ? 'slips' : false;
+      }
+    }
+    for (const g of games) finalize(g, sport);
+    return games;
   }
 
   function pickMain(arr) {
     let best = null;
+    const m = x => (x.top ? x.top.mid : x.mid), w = x => (x.top ? x.top.ask - x.top.bid : x.width);
     for (const x of arr) {
-      if (x.mid == null || x.width > 0.12) continue;
-      if (!best || Math.abs(x.mid - 0.5) < Math.abs(best.mid - 0.5)) best = x;
+      if (m(x) == null || w(x) > 0.12) continue;
+      if (!best || Math.abs(m(x) - 0.5) < Math.abs(m(best) - 0.5)) best = x;
     }
     return best;
   }
@@ -151,8 +201,8 @@
   function pmSpreadExact(g, team, line) {
     for (const x of g.spreads) {
       if (x.mid == null) continue;
-      if (sameTeam(x.team, team) && Math.abs(x.line - line) < 1e-9) return { p: x.mid, buy: x.ask, width: x.width };
-      if (sameTeam(x.other, team) && Math.abs(-x.line - line) < 1e-9) return { p: 1 - x.mid, buy: x.bid == null ? null : 1 - x.bid, width: x.width };
+      if (sameTeam(x.team, team) && Math.abs(x.line - line) < 1e-9) return { p: x.mid, buy: x.ask, width: x.width, thin: x.thin };
+      if (sameTeam(x.other, team) && Math.abs(-x.line - line) < 1e-9) return { p: 1 - x.mid, buy: x.bid == null ? null : 1 - x.bid, width: x.width, thin: x.thin };
     }
     return null;
   }
@@ -168,7 +218,7 @@
   function pmTotalExact(g, side, line) {
     const x = g.totals.find(t => t.mid != null && Math.abs(t.line - line) < 1e-9);
     if (!x) return null;
-    return side === 'Over' ? { p: x.mid, buy: x.ask, width: x.width } : { p: 1 - x.mid, buy: x.bid == null ? null : 1 - x.bid, width: x.width };
+    return side === 'Over' ? { p: x.mid, buy: x.ask, width: x.width, thin: x.thin } : { p: 1 - x.mid, buy: x.bid == null ? null : 1 - x.bid, width: x.width, thin: x.thin };
   }
   function pmTotalFair(g, side, line) {
     if (Number.isInteger(line)) {
@@ -218,15 +268,16 @@
   }
 
   // book-consensus devig for a 2/3-way market at the same line (fallback when PM lacks it)
-  function bookFair(g, market, name, point) {
+  const SHARP = new Set(['pinnacle', 'kalshi', 'novig', 'prophetx', 'circasports', 'betopenly', 'polymarket_us', 'betfair_ex_eu', 'betfair_ex_uk', 'matchbook', 'lowvig']);
+  function devigList(g, market, name, point, filter) {
     const byBook = {};
-    for (const o of g.offers) {
-      if (o.market !== market) continue;
+    for (const o of g.offers || []) {
+      if (o.market !== market || (filter && !filter(o.book))) continue;
       if (market !== 'h2h' && o.point == null) continue;
       (byBook[o.book] = byBook[o.book] || []).push(o);
     }
     const ps = [];
-    for (const list of Object.values(byBook)) {
+    for (const [book, list] of Object.entries(byBook)) {
       let me, rest;
       if (market === 'totals') {
         me = list.find(o => o.name === name && o.point === point);
@@ -235,15 +286,27 @@
         me = list.find(o => sameTeam(o.name, name) && o.point === point);
         rest = list.filter(o => o !== me && o.point === -point);
       } else {
-        me = list.find(o => (name === 'Draw' ? o.name === 'Draw' : sameTeam(o.name, name)));
+        me = list.find(o => (name === 'Draw' ? o.name === 'Draw' : o.name !== 'Draw' && sameTeam(o.name, name)));
         rest = list.filter(o => o !== me);
       }
       if (!me || !rest.length) continue;
       const imp = [me, ...rest].map(o => 1 / amToDec(o.price));
-      const s = imp.reduce((a, b) => a + b, 0);
-      ps.push(imp[0] / s);
+      const sum = imp.reduce((x, y) => x + y, 0);
+      ps.push({ book, p: imp[0] / sum });
     }
-    return ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null;
+    return ps;
+  }
+  function bookFair(g, market, name, point) {
+    const ps = devigList(g, market, name, point);
+    return ps.length ? ps.reduce((a, b) => a + b.p, 0) / ps.length : null;
+  }
+  // Fair = average of PM (depth mid) and every sharp source quoting the same line.
+  function blend(g, market, name, point, pmP) {
+    const parts = [];
+    if (pmP != null) parts.push({ book: 'PM', p: pmP });
+    if (root.OB.opts.blend) parts.push(...devigList(g, market, name, point, b => SHARP.has(b)));
+    if (!parts.length) { const p = bookFair(g, market, name, point); return { p, src: p == null ? '' : 'books', parts: [] }; }
+    return { p: parts.reduce((a, b) => a + b.p, 0) / parts.length, src: parts.map(x => x.book).join('+'), parts };
   }
 
   // build rows for one game: [{market,label,fair,fairSrc,pmBuy,best:{book,price,point,ev},offers:[...]}]
@@ -255,10 +318,9 @@
     // moneyline
     const mlNames = g.ml ? g.ml.names : (g.offers || []).some(o => o.market === 'h2h' && o.name === 'Draw') ? [g.teams[0], 'Draw', g.teams[1]] : g.teams;
     mlNames.forEach((name, i) => {
-      let fair = g.ml ? g.ml.fair[i] : null, src = 'PM';
-      if (fair == null) { fair = bookFair(g, 'h2h', name); src = fair == null ? '' : 'books'; }
+      const b = blend(g, 'h2h', name, null, g.ml ? g.ml.fair[i] : null), fair = b.p;
       const offers = rank(offersFor('h2h', o => (name === 'Draw' ? o.name === 'Draw' : o.name !== 'Draw' && sameTeam(o.name, name))).map(o => ({ ...o, fair })));
-      out.push({ market: 'ML', label: name, fair, src, pmBuy: g.ml ? g.ml.buy[i] : null, offers });
+      out.push({ market: 'ML', label: name, fair, src: b.src, parts: b.parts, pmFair: g.ml ? g.ml.fair[i] : null, thin: g.ml ? g.ml.thin[i] : false, pmBuy: g.ml ? g.ml.buy[i] : null, offers });
     });
     // spreads: main PM line, plus any book lines
     const sp = g.mainSpread;
@@ -270,20 +332,20 @@
     }
     for (const [team, line] of spreadSides) {
       const pmf = pmSpreadFair(g, team, line);
-      const fairAt = (pt) => { const f = pmSpreadFair(g, team, pt); return f ? f : { p: bookFair(g, 'spreads', team, pt), push: 0 }; };
+      const fairAt = (pt) => { const f = pmSpreadFair(g, team, pt); return { p: blend(g, 'spreads', team, pt, f ? f.p : null).p, push: f ? f.push || 0 : 0 }; };
       const offers = rank(offersFor('spreads', o => sameTeam(o.name, team) && o.point != null && Math.sign(o.point || 0.0001) === Math.sign(line || 0.0001)).map(o => { const f = fairAt(o.point); return { ...o, fair: f.p, push: f.push || 0 }; }));
-      const fair = pmf ? pmf.p : bookFair(g, 'spreads', team, line);
-      out.push({ market: 'Spread', label: shortName(team) + ' ' + (line > 0 ? '+' : '') + line, team, line, fair, src: pmf ? 'PM' : fair == null ? '' : 'books', pmBuy: pmf ? pmf.buy : null, offers });
+      const b = blend(g, 'spreads', team, line, pmf ? pmf.p : null), fair = b.p;
+      out.push({ market: 'Spread', label: shortName(team) + ' ' + (line > 0 ? '+' : '') + line, team, line, fair, src: b.src, parts: b.parts, pmFair: pmf ? pmf.p : null, thin: pmf ? pmf.thin : false, pmBuy: pmf ? pmf.buy : null, offers });
     }
     // totals
     const tt = g.mainTotal;
     let tline = tt ? tt.line : ((g.offers || []).find(o => o.market === 'totals') || {}).point;
     if (tline != null) for (const side of ['Over', 'Under']) {
       const pmf = pmTotalFair(g, side, tline);
-      const fairAt = pt => { const f = pmTotalFair(g, side, pt); return f ? f : { p: bookFair(g, 'totals', side, pt), push: 0 }; };
+      const fairAt = pt => { const f = pmTotalFair(g, side, pt); return { p: blend(g, 'totals', side, pt, f ? f.p : null).p, push: f ? f.push || 0 : 0 }; };
       const offers = rank(offersFor('totals', o => o.name === side && o.point != null).map(o => { const f = fairAt(o.point); return { ...o, fair: f.p, push: f.push || 0 }; }));
-      const fair = pmf ? pmf.p : bookFair(g, 'totals', side, tline);
-      out.push({ market: 'Total', label: side + ' ' + tline, side, line: tline, fair, src: pmf ? 'PM' : fair == null ? '' : 'books', pmBuy: pmf ? pmf.buy : null, offers });
+      const b = blend(g, 'totals', side, tline, pmf ? pmf.p : null), fair = b.p;
+      out.push({ market: 'Total', label: side + ' ' + tline, side, line: tline, fair, src: b.src, parts: b.parts, pmFair: pmf ? pmf.p : null, thin: pmf ? pmf.thin : false, pmBuy: pmf ? pmf.buy : null, offers });
     }
     return out;
   }
@@ -309,5 +371,5 @@
     return t.length > 22 ? t.split(' ').slice(0, 2).join(' ') : t;
   }
 
-  root.OB = { SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
+  root.OB = { opts: { blend: true }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -52,6 +52,21 @@ tr.r:active{background:#1b2757}
 .ladder{padding:0 0 8px}
 .ladder table{font-size:13px}
 .empty{color:var(--mute);padding:30px 10px;text-align:center}
+.crow{all:unset;box-sizing:border-box;display:grid;grid-template-columns:50px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:8px 10px;cursor:pointer}
+.crow:focus-visible{outline:2px solid var(--hi);outline-offset:-2px}
+.tm{font-size:12px;color:var(--mute);line-height:1.2}
+.cl{display:grid;grid-template-columns:minmax(0,1fr) 50px 44px 50px;gap:4px;font-size:14px;line-height:1.45}
+.cl .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.cl .ml,.cl .sp,.cl .to{text-align:right;font-variant-numeric:tabular-nums}
+.cl .sp,.cl .to{color:var(--mute)}
+.edge{width:52px;text-align:right;line-height:1.1}.edge small{display:block;font-size:11px;color:var(--mute)}
+.warn{color:var(--hi)}
+.game{margin-bottom:6px;border-radius:12px}
+.game.open{outline:1px solid #2c3a75}
+.det{border-top:1px solid var(--line)}
+.note{font-size:12px;color:var(--mute);margin:0;padding:0 12px 10px}
+.colh{display:grid;grid-template-columns:50px minmax(0,1fr) 52px;gap:8px;padding:0 10px;font-size:11px;color:var(--mute)}
+.colh div{display:grid;grid-template-columns:minmax(0,1fr) 50px 44px 50px;gap:4px;text-align:right}
 #calc{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#0e1838;border-top:2px solid var(--hi);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
 #calc .row{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
 #calc label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:2px;flex:1 1 70px}
@@ -61,9 +76,9 @@ tr.r:active{background:#1b2757}
 .chip[aria-pressed=true]{background:var(--hi);color:#0b1433;font-weight:700}
 .out{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:14px}
 .out b{font:800 18px "Red Hat Display"}
-#calcHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:13px;color:var(--mute)}
+#calcHead{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
 #calcHead span{color:var(--ink);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#calc.min .body{display:none}
+#calc.min .body{display:none}#calc .body{margin-top:6px}
 dialog{background:var(--card);color:var(--ink);border:1px solid #2c3a75;border-radius:14px;width:min(520px,94vw);padding:16px}
 dialog::backdrop{background:#000a}
 dialog label{display:block;margin:10px 0 4px;font-size:13px;color:var(--mute)}
@@ -88,7 +103,7 @@ dialog a{color:var(--good)}
 </main>
 
 <section id="calc" aria-label="Boost calculator">
-  <div id="calcHead"><span id="calcWhat">Boost calculator. Tap any price to load it.</span><button class="chip" id="calcMin" type="button">Hide</button></div>
+  <div id="calcHead"><span id="calcWhat">Boost calculator: tap a game, then any price</span><button class="chip" id="calcMin" type="button">Hide</button></div>
   <div class="body">
     <div class="row">
       <label>Book odds<input id="cOdds" inputmode="text" value="+150" autocomplete="off"></label>
@@ -114,6 +129,12 @@ dialog a{color:var(--good)}
     <select id="sAuto"><option value="0">Off (tap Pull books)</option><option value="60">Every 60s</option><option value="120">Every 2 min</option><option value="300">Every 5 min</option></select>
     <label for="sPm">Polymarket refresh</label>
     <select id="sPm"><option value="10">Every 10s</option><option value="15">Every 15s</option><option value="30">Every 30s</option><option value="60">Every 60s</option></select>
+    <label for="sDepth">Price Polymarket at order size</label>
+    <select id="sDepth"><option value="1">Top of book</option><option value="100">$100</option><option value="250">$250</option><option value="500">$500</option><option value="1000">$1,000</option><option value="2500">$2,500</option></select>
+    <p>Fair % uses the average fill price for an order this big on each side of the Polymarket book, so a few dollars at the top can't move it. Rows marked ! are thin (the fill slips over 1.5¢ from the top).</p>
+    <label for="sBlend">Fair price source</label>
+    <select id="sBlend"><option value="1">Blend: Polymarket + sharp books (Pinnacle, Kalshi, Novig, ProphetX)</option><option value="0">Polymarket only</option></select>
+    <p>Sharp books only count after you Pull books, and only at the same line.</p>
     <label for="sHours">Show games starting within</label>
     <select id="sHours"><option value="12">12 hours</option><option value="24">24 hours</option><option value="36">36 hours</option><option value="60">60 hours</option></select>
     <div style="display:flex;gap:8px;margin-top:14px"><button class="btn" value="save" style="flex:1">Save</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div>
@@ -133,7 +154,8 @@ const bn = k => BOOKNAMES[k] || k;
 const S = {
   sport: store.get('sport', 'nba'),
   key: store.get('key', ''),
-  books: store.get('books', 'fanatics,fanduel,draftkings,kalshi,polymarket,novig,prophetx,betmgm,williamhill_us,espnbet'),
+  books: store.get('books', 'fanatics,fanduel,draftkings,kalshi,novig,prophetx,pinnacle,williamhill_us,betrivers,espnbet'),
+  depth: store.get('depth', 500), blend: store.get('blend', true), exp: {},
   auto: store.get('auto', 0), pmSec: store.get('pmSec', 15), hours: store.get('hours', 24),
   boost: store.get('boost', 0),
   pm: {}, odds: {}, oddsAt: {}, credits: store.get('credits', null), pmAt: null, pmErr: '', oddsErr: '', open: {}, busy: {},
@@ -155,7 +177,9 @@ async function refreshPM() {
   if (S.busy[sp.id]) return; S.busy[sp.id] = true;
   try {
     const m = await OB.pmMarkets(sp, fetch, +S.hours);
-    S.pm[sp.id] = OB.pmGames(m, sp); S.pmAt = new Date(); S.pmErr = '';
+    const games = OB.pmGames(m, sp);
+    try { await OB.pmDepth(games, sp, +S.depth); S.depthErr = ''; } catch (e) { S.depthErr = 'Depth: ' + (e.message || e); }
+    S.pm[sp.id] = games; S.pmAt = new Date(); S.pmErr = S.depthErr;
   } catch (e) { S.pmErr = String(e.message || e); }
   S.busy[sp.id] = false; if (sp.id === S.sport) render();
 }
@@ -211,20 +235,46 @@ function render() {
   let html = '', lastDay = '';
   for (const g of shown) {
     const day = g.start.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
-    if (day !== lastDay) { html += `<div class="day">${esc(day)}</div>`; lastDay = day; }
-    html += gameHtml(g);
+    if (day !== lastDay) { html += `<div class="day">${esc(day)}</div><div class="colh"><span></span><div><span></span><span>Fair ML</span><span>Spread</span><span>Total</span></div><span style="text-align:right">Edge</span></div>`; lastDay = day; }
+    html += compactHtml(g);
   }
   $('list').innerHTML = html;
 }
 
-function gameHtml(g) {
+function edge(rows) {
+  let best = null;
+  for (const r of rows) for (const o of r.offers) if (o.ev != null && (!best || o.ev > best.ev)) best = o;
+  return best;
+}
+function statusText(g) {
+  const time = g.start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (g.live && (g.live.live || (g.live.score && g.live.period && g.live.period !== 'NS'))) return `<span class="live">${esc(g.live.score || 'LIVE')}<br>${esc(g.live.period)} ${esc(g.live.elapsed)}</span>`;
+  if (g.live && g.live.ended) return 'Final';
+  if (Date.now() > g.start) return '<span class="live">Live</span>';
+  return esc(time);
+}
+function compactHtml(g) {
+  const rows = OB.rows(g);
+  const ml = rows.filter(r => r.market === 'ML'), sp = rows.filter(r => r.market === 'Spread'), to = rows.filter(r => r.market === 'Total');
+  const names = ml.length ? ml.map(r => r.label) : g.teams;
+  const am = r => r && r.fair != null ? OB.fmtAm(OB.probToAm(r.fair)) : '—';
+  const spFor = n => { const r = sp.find(x => OB.sameTeam(x.team, n)); return r ? (r.line > 0 ? '+' : '') + r.line : ''; };
+  const e = edge(rows);
+  const thin = rows.some(r => r.thin);
+  const lines = names.map((n, i) => `<div class="cl"><span class="nm">${esc(n === 'Draw' ? 'Draw' : OB.shortName(n))}</span><span class="ml">${esc(am(ml[i]))}</span><span class="sp">${esc(n === 'Draw' ? '' : spFor(n))}</span><span class="to">${i === 0 && to[0] ? esc(to[0].line) : ''}</span></div>`).join('');
+  const open = S.exp[g.key];
+  return `<article class="game${open ? ' open' : ''}"><button class="crow" type="button" data-exp="${esc(g.key)}" aria-expanded="${!!open}">
+    <span class="tm">${statusText(g)}</span><span class="tbl">${lines}</span>
+    <span class="edge">${e && e.ev > 0 ? `<b class="pos">+${(e.ev * 100).toFixed(1)}%</b><small>${esc(bn(e.book))}</small>` : thin ? '<b class="warn">!</b>' : ''}</span></button>
+    ${open ? gameHtml(g, rows) : ''}</article>`;
+}
+function gameHtml(g, rows) {
   const time = g.start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const started = Date.now() > g.start;
   let k = esc(time);
   if (g.live && (g.live.live || (g.live.score && g.live.period !== 'NS'))) k = `<span class="live">LIVE ${esc(g.live.score)} ${esc(g.live.period)} ${esc(g.live.elapsed)}</span>`;
   else if (g.live && g.live.ended) k = 'Final';
   else if (started) k = `<span class="live">In play</span>`;
-  const rows = OB.rows(g);
   let body = '';
   let lastMk = '';
   rows.forEach((r, i) => {
@@ -239,7 +289,7 @@ function gameHtml(g) {
       bestCell = `${esc(OB.fmtAm(best.price))}${esc(ln)} ${ev}<span class="bk">${esc(bn(best.book))}${r.offers.length > 1 ? ' · ' + r.offers.length + ' books' : ''}</span>`;
     }
     body += `<tr class="r" data-id="${esc(id)}"><td>${r.market !== lastMk ? `<span class="mk">${esc(r.market)}</span>` : ''}${esc(OB.shortName(r.label))}</td>
-      <td>${esc(OB.fmtPct(r.fair))}<span class="bk">${esc(fairAm)}${r.src === 'books' ? ' · books' : ''}</span></td>
+      <td>${esc(OB.fmtPct(r.fair))}<span class="bk">${esc(fairAm)}${r.thin ? ' <b class="warn">!</b>' : ''}</span></td>
       <td>${esc(pmBuy)}</td><td>${bestCell}</td></tr>`;
     lastMk = r.market;
   });
@@ -247,11 +297,11 @@ function gameHtml(g) {
   let extra = '';
   if (open === 'lines') extra = laddersHtml(g);
   if (open === 'books') extra = booksHtml(g, rows);
-  return `<article class="game"><div class="gh"><div class="t">${esc(g.title)}</div><div class="k">${k}</div></div>
+  return `<div class="det"><div class="gh"><div class="t">${esc(g.title)}</div><div class="k">${k}</div></div>
     <table><thead><tr><th></th><th>Fair</th><th>PM buy</th><th>Best book · EV</th></tr></thead><tbody>${body}</tbody></table>
     <div class="more">${g.spreads.length || g.totals.length ? `<button class="btn" type="button" data-open="lines" data-g="${esc(g.key)}">${open === 'lines' ? 'Hide' : 'Alt'} lines</button>` : ''}
     ${(g.offers || []).length ? `<button class="btn" type="button" data-open="books" data-g="${esc(g.key)}">${open === 'books' ? 'Hide' : 'All'} books</button>` : ''}
-    ${g.url ? `<a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(g.url)}" target="_blank" rel="noopener">PM ↗</a>` : ''}</div>${extra}</article>`;
+    ${g.url ? `<a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(g.url)}" target="_blank" rel="noopener">PM ↗</a>` : ''}</div>${extra}${srcNote(rows)}</div>`;
 }
 
 function laddersHtml(g) {
@@ -274,7 +324,14 @@ function booksHtml(g, rows) {
   return `<div class="ladder"><table><thead><tr><th>Side</th><th>Book</th><th>Price</th><th>EV</th></tr></thead><tbody>${h}</tbody></table></div>`;
 }
 
+function srcNote(rows) {
+  const r = rows.find(x => x.src && x.src !== 'PM' && x.src !== 'books') || rows.find(x => x.src);
+  const t = rows.some(x => x.thin);
+  return `<p class="note">Fair: ${r ? esc(r.src.split('+').map(b => b === 'PM' ? 'Polymarket ($' + S.depth + ' depth)' : bn(b)).join(', ')) : 'none'}${t ? '. ! = thin Polymarket book, so weight it less.' : ''}</p>`;
+}
 $('list').addEventListener('click', e => {
+  const ex = e.target.closest('[data-exp]');
+  if (ex) { const k = ex.dataset.exp; S.exp[k] = !S.exp[k]; render(); return; }
   const ob = e.target.closest('[data-open]');
   if (ob) { const k = ob.dataset.g; S.open[k] = S.open[k] === ob.dataset.open ? null : ob.dataset.open; render(); return; }
   const lad = e.target.closest('tr[data-lad]');
@@ -302,7 +359,7 @@ function loadCalc(what, price, fair) {
   $('calcWhat').textContent = what;
   if (price != null) $('cOdds').value = OB.fmtAm(price);
   $('cFair').value = fair == null ? '' : (fair * 100).toFixed(1);
-  $('calc').classList.remove('min'); $('calcMin').textContent = 'Hide';
+  setMin(false);
   calc();
 }
 function calc() {
@@ -319,23 +376,29 @@ function calc() {
 }
 ['cOdds', 'cFair', 'cStake', 'cBoost'].forEach(id => $(id).addEventListener('input', calc));
 $('cBoost').value = S.boost;
-$('calcMin').addEventListener('click', () => { const m = $('calc').classList.toggle('min'); $('calcMin').textContent = m ? 'Show' : 'Hide'; });
+const padCalc = () => { document.body.style.paddingBottom = ($('calc').offsetHeight + 16) + 'px'; };
+const calcRO = new ResizeObserver(padCalc); calcRO.observe($('calc'));
+const setMin = m => { $('calc').classList.toggle('min', m); $('calcMin').textContent = m ? 'Show' : 'Hide'; store.set('calcMin', m); };
+setMin(store.get('calcMin', true));
+$('calcMin').addEventListener('click', () => setMin(!$('calc').classList.contains('min')));
 calc();
 
 // ---------- settings ----------
 function openSettings() {
-  $('sKey').value = S.key; $('sBooks').value = S.books; $('sAuto').value = String(S.auto); $('sPm').value = String(S.pmSec); $('sHours').value = String(S.hours);
+  $('sKey').value = S.key; $('sBooks').value = S.books; $('sAuto').value = String(S.auto); $('sPm').value = String(S.pmSec); $('sHours').value = String(S.hours); $('sDepth').value = String(S.depth); $('sBlend').value = S.blend ? '1' : '0';
   try { $('set').showModal(); } catch { $('set').setAttribute('open', ''); }
 }
 $('openSet').addEventListener('click', openSettings);
 $('set').addEventListener('close', () => {
   if ($('set').returnValue !== 'save') return;
   S.key = $('sKey').value.trim(); S.books = $('sBooks').value.replace(/\s+/g, ''); S.auto = +$('sAuto').value; S.pmSec = +$('sPm').value;
-  const hrsChanged = +$('sHours').value !== +S.hours; S.hours = +$('sHours').value;
+  const hrsChanged = +$('sHours').value !== +S.hours || +$('sDepth').value !== +S.depth; S.hours = +$('sHours').value;
+  S.depth = +$('sDepth').value; S.blend = $('sBlend').value === '1'; OB.opts.blend = S.blend; store.set('depth', S.depth); store.set('blend', S.blend);
   store.set('key', S.key); store.set('books', S.books); store.set('auto', S.auto); store.set('pmSec', S.pmSec); store.set('hours', S.hours);
   schedule(); if (hrsChanged) refreshPM(); render();
 });
 
+OB.opts.blend = S.blend;
 refreshPM(); schedule(); maybeAutoBooks();
 }
 </script>
