@@ -132,6 +132,9 @@ dialog a{color:var(--good)}
     <label for="sDepth">Price Polymarket at order size</label>
     <select id="sDepth"><option value="1">Top of book</option><option value="100">$100</option><option value="250">$250</option><option value="500">$500</option><option value="1000">$1,000</option><option value="2500">$2,500</option></select>
     <p>Fair % uses the average fill price for an order this big on each side of the Polymarket book, so a few dollars at the top can't move it. Rows marked ! are thin (the fill slips over 1.5¢ from the top).</p>
+    <label for="sFees">Exchange fees (% of winnings)</label>
+    <input id="sFees" autocomplete="off">
+    <p>Taken off exchange prices (and "PM net") before EV. Sportsbook prices already include their vig, so they're untouched. Fair isn't affected, since devigging an exchange's two sides cancels the fee.</p>
     <label for="sBlend">Fair price source</label>
     <select id="sBlend"><option value="1">Blend: Polymarket + sharp books (Pinnacle, Kalshi, Novig, ProphetX)</option><option value="0">Polymarket only</option></select>
     <p>Sharp books only count after you Pull books, and only at the same line.</p>
@@ -164,6 +167,7 @@ const S = {
   sport: store.get('sport', 'nba'),
   key: store.get('key', ''),
   books: store.get('books', 'fanatics,fanduel,draftkings,kalshi,novig,prophetx,pinnacle,williamhill_us,betrivers,espnbet'),
+  fees: store.get('fees', { kalshi: 2, polymarket: 2, polymarket_us: 2, novig: 2, prophetx: 2 }),
   depth: store.get('depth', 500), blend: store.get('blend', true), exp: {},
   auto: store.get('auto', 0), pmSec: store.get('pmSec', 15), hours: store.get('hours', 24),
   boost: store.get('boost', 0),
@@ -293,12 +297,12 @@ function gameHtml(g, rows) {
     const id = g.key + '#' + i; ROWS[id] = { g, r };
     const best = r.offers[0];
     const fairAm = OB.fmtAm(OB.probToAm(r.fair));
-    const pmBuy = r.pmBuy == null ? '—' : OB.fmtAm(OB.probToAm(r.pmBuy));
+    const pmBuy = r.pmBuy == null || r.pmBuy <= 0 || r.pmBuy >= 1 ? '—' : OB.fmtAm(OB.decToAm(OB.netDec('polymarket', 1 / r.pmBuy)));
     let bestCell = '—';
     if (best) {
       const ev = evHtml(best, r);
       const ln = best.point != null && r.line != null && best.point !== r.line ? ` ${best.point > 0 && r.market === 'Spread' ? '+' : ''}${best.point}` : '';
-      bestCell = `${esc(OB.fmtAm(best.price))}${esc(ln)} ${ev}<span class="bk">${esc(bn(best.book))}${r.offers.length > 1 ? ' · ' + r.offers.length + ' books' : ''}</span>`;
+      bestCell = `${esc(OB.fmtAm(best.price))}${esc(ln)} ${ev}<span class="bk">${esc(bn(best.book))}${OB.feePct(best.book) ? ' · net ' + esc(OB.fmtAm(OB.decToAm(best.net))) : ''}${r.offers.length > 1 ? ' · ' + r.offers.length + ' books' : ''}</span>`;
     }
     body += `<tr class="r" data-id="${esc(id)}"><td>${r.market !== lastMk ? `<span class="mk">${esc(r.market)}</span>` : ''}${esc(OB.shortName(r.label))}</td>
       <td class="${r.conf === 'low' ? 'dim' : ''}">${esc(OB.fmtPct(r.fair))}<span class="bk">${esc(fairAm)}${r.thin ? ' <b class="warn">!</b>' : ''}${r.conf === 'low' ? ' low' : ''}</span></td>
@@ -310,7 +314,7 @@ function gameHtml(g, rows) {
   if (open === 'lines') extra = laddersHtml(g);
   if (open === 'books') extra = booksHtml(g, rows);
   return `<div class="det"><div class="gh"><div class="t">${esc(g.title)}</div><div class="k">${k}</div></div>
-    <table><thead><tr><th></th><th>Fair</th><th>PM buy</th><th>Best book · EV</th></tr></thead><tbody>${body}</tbody></table>
+    <table><thead><tr><th></th><th>Fair</th><th>PM net</th><th>Best book · EV</th></tr></thead><tbody>${body}</tbody></table>
     <div class="more">${g.spreads.length || g.totals.length ? `<button class="btn" type="button" data-open="lines" data-g="${esc(g.key)}">${open === 'lines' ? 'Hide' : 'Alt'} lines</button>` : ''}
     ${(g.offers || []).length ? `<button class="btn" type="button" data-open="books" data-g="${esc(g.key)}">${open === 'books' ? 'Hide' : 'All'} books</button>` : ''}
     ${g.url ? `<a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(g.url)}" target="_blank" rel="noopener">PM ↗</a>` : ''}</div>${extra}${srcNote(rows)}</div>`;
@@ -330,7 +334,7 @@ function booksHtml(g, rows) {
     for (const o of r.offers) {
       const id = g.key + '#' + i + '#' + o.book + '#' + o.point;
       ROWS[id] = { g, r, o };
-      h += `<tr class="r" data-id="${esc(id)}"><td>${esc(OB.shortName(r.label))}${o.point != null && o.point !== r.line ? ' <span class="bk">at ' + esc(o.point) + '</span>' : ''}</td><td>${esc(bn(o.book))}</td><td>${esc(OB.fmtAm(o.price))}</td><td>${o.ev == null ? '—' : evHtml(o, r)}<span class="bk">${o.at ? esc(agoShort(o.at)) : ''}</span></td></tr>`;
+      h += `<tr class="r" data-id="${esc(id)}"><td>${esc(OB.shortName(r.label))}${o.point != null && o.point !== r.line ? ' <span class="bk">at ' + esc(o.point) + '</span>' : ''}</td><td>${esc(bn(o.book))}${o.hold != null ? `<span class="bk">${(o.hold * 100).toFixed(1)}% vig</span>` : ''}</td><td>${esc(OB.fmtAm(o.price))}${OB.feePct(o.book) ? `<span class="bk">net ${esc(OB.fmtAm(OB.decToAm(o.net)))}</span>` : ''}</td><td>${o.ev == null ? '—' : evHtml(o, r)}<span class="bk">${o.at ? esc(agoShort(o.at)) : ''}</span></td></tr>`;
     }
   });
   return `<div class="ladder"><table><thead><tr><th>Side</th><th>Book</th><th>Price</th><th>EV</th></tr></thead><tbody>${h}</tbody></table></div>`;
@@ -357,7 +361,7 @@ $('list').addEventListener('click', e => {
   const tr = e.target.closest('tr[data-id]'); if (!tr) return;
   const x = ROWS[tr.dataset.id]; if (!x) return;
   const o = x.o || x.r.offers[0];
-  const price = o ? o.price : (x.r.pmBuy != null ? OB.probToAm(x.r.pmBuy) : null);
+  const price = o ? (OB.feePct(o.book) ? OB.decToAm(o.net) : o.price) : (x.r.pmBuy != null ? OB.decToAm(OB.netDec('polymarket', 1 / x.r.pmBuy)) : null);
   const fair = o && o.fair != null ? o.fair : x.r.fair;
   loadCalc(`${OB.shortName(x.r.label)}${o && o.point != null && o.point !== x.r.line ? ' (' + o.point + ')' : ''} · ${o ? bn(o.book) : 'PM'} · ${x.g.title}`, price, fair);
 });
@@ -397,7 +401,7 @@ calc();
 
 // ---------- settings ----------
 function openSettings() {
-  $('sKey').value = S.key; $('sBooks').value = S.books; $('sAuto').value = String(S.auto); $('sPm').value = String(S.pmSec); $('sHours').value = String(S.hours); $('sDepth').value = String(S.depth); $('sBlend').value = S.blend ? '1' : '0';
+  $('sKey').value = S.key; $('sBooks').value = S.books; $('sAuto').value = String(S.auto); $('sPm').value = String(S.pmSec); $('sHours').value = String(S.hours); $('sDepth').value = String(S.depth); $('sBlend').value = S.blend ? '1' : '0'; $('sFees').value = Object.entries(S.fees).map(([k, v]) => k + ':' + v).join(', ');
   try { $('set').showModal(); } catch { $('set').setAttribute('open', ''); }
 }
 $('openSet').addEventListener('click', openSettings);
@@ -406,11 +410,13 @@ $('set').addEventListener('close', () => {
   S.key = $('sKey').value.trim(); S.books = $('sBooks').value.replace(/\s+/g, ''); S.auto = +$('sAuto').value; S.pmSec = +$('sPm').value;
   const hrsChanged = +$('sHours').value !== +S.hours || +$('sDepth').value !== +S.depth; S.hours = +$('sHours').value;
   S.depth = +$('sDepth').value; S.blend = $('sBlend').value === '1'; OB.opts.blend = S.blend; store.set('depth', S.depth); store.set('blend', S.blend);
+  const f = {}; for (const part of $('sFees').value.split(',')) { const [k, v] = part.split(':').map(x => x.trim()); if (k && isFinite(+v)) f[k] = +v; }
+  S.fees = f; OB.opts.fees = f; store.set('fees', f);
   store.set('key', S.key); store.set('books', S.books); store.set('auto', S.auto); store.set('pmSec', S.pmSec); store.set('hours', S.hours);
   schedule(); if (hrsChanged) refreshPM(); render();
 });
 
-OB.opts.blend = S.blend;
+OB.opts.blend = S.blend; OB.opts.fees = S.fees;
 refreshPM(); schedule(); maybeAutoBooks();
 }
 </script>

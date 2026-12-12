@@ -317,12 +317,23 @@
     return ref ? 'med' : 'low';
   }
 
+  // exchange fees, as % of winnings (sportsbook prices already include their vig)
+  function feePct(book) { const f = root.OB.opts.fees || {}; return +(f[book] ?? 0) || 0; }
+  function netDec(book, dec) { return 1 + (dec - 1) * (1 - feePct(book) / 100); }
+  // a book's hold (vig) on the market this offer belongs to: sum of implied probs - 1
+  function holdOf(g, o) {
+    const sib = (g.offers || []).filter(x => x.book === o.book && x.market === o.market &&
+      (o.market === 'h2h' || (o.market === 'totals' ? x.point === o.point : x.point === -o.point || x === o)));
+    if (sib.length < 2) return null;
+    return sib.reduce((a, x) => a + 1 / amToDec(x.price), 0) - 1;
+  }
+
   // build rows for one game: [{market,label,fair,fairSrc,pmBuy,best:{book,price,point,ev},offers:[...]}]
   function rows(g) {
     const out = [];
     const offersFor = (market, test) => g.offers ? g.offers.filter(o => o.market === market && test(o)) : [];
-    const rank = list => list.map(o => ({ ...o, stale: !!o.at && Date.now() - new Date(o.at) > (Date.now() > g.start ? 3 : 20) * 60e3, ev: o.fair == null ? null : (1 - (o.push || 0)) * (o.fair * amToDec(o.price) - 1) }))
-      .sort((a, b) => (b.ev ?? -9) - (a.ev ?? -9) || amToDec(b.price) - amToDec(a.price));
+    const rank = list => list.map(o => ({ ...o, hold: holdOf(g, o), net: netDec(o.book, amToDec(o.price)), stale: !!o.at && Date.now() - new Date(o.at) > (Date.now() > g.start ? 3 : 20) * 60e3, ev: o.fair == null ? null : (1 - (o.push || 0)) * (o.fair * netDec(o.book, amToDec(o.price)) - 1) }))
+      .sort((a, b) => (b.ev ?? -9) - (a.ev ?? -9) || b.net - a.net);
     // moneyline
     const mlNames = g.ml ? g.ml.names : (g.offers || []).some(o => o.market === 'h2h' && o.name === 'Draw') ? [g.teams[0], 'Draw', g.teams[1]] : g.teams;
     mlNames.forEach((name, i) => {
@@ -379,5 +390,5 @@
     return t.length > 22 ? t.split(' ').slice(0, 2).join(' ') : t;
   }
 
-  root.OB = { conf, opts: { blend: true }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
+  root.OB = { feePct, netDec, conf, opts: { blend: true, fees: { kalshi: 2, polymarket: 2, polymarket_us: 2, novig: 2, prophetx: 2 } }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
 })(typeof window !== 'undefined' ? window : globalThis);
