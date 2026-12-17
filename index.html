@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta name="claude:search" content="A phone-friendly sports odds board that shows live Polymarket prices and fair probabilities for NFL, NBA, college and soccer games, with optional sportsbook and Kalshi prices from The Odds API. Tap any price to load a boosted-odds EV calculator. Dark navy scoreboard look.">
+<meta name="claude:search" content="A phone-friendly sports odds board that shows live Polymarket prices and fair probabilities for NFL, NBA, college and soccer games, with sportsbook and Kalshi prices from The Odds API. It scans live games for stale book lines and flags them in red. Tap any price to load a boosted-odds EV calculator. Dark navy scoreboard look.">
 <title>Odds board</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -67,6 +67,11 @@ tr.r:active{background:#1b2757}
 .note{font-size:12px;color:var(--mute);margin:0;padding:0 12px 10px}
 .colh{display:grid;grid-template-columns:50px minmax(0,1fr) 52px;gap:8px;padding:0 10px;font-size:11px;color:var(--mute)}
 .colh div{display:grid;grid-template-columns:minmax(0,1fr) 50px 44px 50px;gap:4px;text-align:right}
+#alerts{display:flex;flex-direction:column;gap:6px;margin-top:6px;max-height:34vh;overflow-y:auto}
+.al{all:unset;box-sizing:border-box;display:block;width:100%;background:#e8452c;color:#fff;border-radius:10px;padding:8px 10px;cursor:pointer;font-size:14px;line-height:1.3}
+.al b{font:800 16px "Red Hat Display"}.al small{display:block;opacity:.9;font-size:12px}
+.al.pre{background:#7a5b10}.al:focus-visible{outline:2px solid var(--hi)}
+#scanLine:empty,#alerts:empty{display:none}
 #calc{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#0e1838;border-top:2px solid var(--hi);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
 #calc .row{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
 #calc label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:2px;flex:1 1 70px}
@@ -96,6 +101,8 @@ dialog a{color:var(--good)}
   </h1>
   <div class="tabs" id="tabs" role="toolbar" aria-label="Leagues"></div>
   <div class="status" id="status">Loading…</div>
+  <div id="scanLine" class="status"></div>
+  <div id="alerts" aria-live="polite"></div>
 </header>
 <main>
   <div class="filter"><input id="q" type="search" placeholder="Filter teams" autocomplete="off" aria-label="Filter teams"></div>
@@ -138,6 +145,22 @@ dialog a{color:var(--good)}
     <label for="sBlend">Fair price source</label>
     <select id="sBlend"><option value="1">Blend: Polymarket + sharp books (Pinnacle, Kalshi, Novig, ProphetX)</option><option value="0">Polymarket only</option></select>
     <p>Sharp books only count after you Pull books, and only at the same line.</p>
+    <h1 style="font-size:16px;margin-top:18px">Live stale-line scan</h1>
+    <p>While a league has games in progress, pulls every book on a timer and flags any price that beats the no-vig median of the other books by your threshold (like DK −385 when everyone else is −800). Checking which games are live is free. Only pulls cost credits. Keep this page open, because phones pause it in the background.</p>
+    <label><input type="checkbox" id="scOn" style="width:auto"> Scan on</label>
+    <label>Leagues to scan</label>
+    <div id="scLeagues" class="chips" style="flex-wrap:wrap"></div>
+    <label for="scInt">Pull every</label>
+    <select id="scInt"><option value="30">30s</option><option value="45">45s</option><option value="60">60s</option><option value="90">90s</option><option value="120">2 min</option></select>
+    <label for="scMk">Markets</label>
+    <select id="scMk"><option value="h2h">Moneyline only (1 credit a pull)</option><option value="h2h,spreads,totals">ML + spread + total (3 credits a pull)</option></select>
+    <label for="scThr">Flag when a price beats consensus by</label>
+    <select id="scThr"><option value="3">3%</option><option value="4">4%</option><option value="5">5%</option><option value="7">7%</option><option value="10">10%</option></select>
+    <label for="scStop">Stop scanning when credits fall below</label>
+    <input id="scStop" inputmode="numeric">
+    <label><input type="checkbox" id="scPre" style="width:auto"> Also flag pregame games</label>
+    <label><input type="checkbox" id="scBeep" style="width:auto"> Beep on a new flag</label>
+    <p id="scCost"></p>
     <label for="sHours">Show games starting within</label>
     <select id="sHours"><option value="12">12 hours</option><option value="24">24 hours</option><option value="36">36 hours</option><option value="60">60 hours</option><option value="168">7 days</option></select>
     <div style="display:flex;gap:8px;margin-top:14px"><button class="btn" value="save" style="flex:1">Save</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div>
@@ -254,6 +277,7 @@ function render() {
     html += compactHtml(g);
   }
   $('list').innerHTML = html;
+  if (S.scrollTo) { const el = document.querySelector(`[data-exp="${CSS.escape(S.scrollTo)}"]`); S.scrollTo = null; if (el) el.scrollIntoView({ block: 'start' }); }
 }
 
 function edge(rows) {
@@ -278,6 +302,7 @@ function compactHtml(g) {
   const e = edge(rows);
   const thin = rows.some(r => r.thin);
   const lines = names.map((n, i) => `<div class="cl"><span class="nm">${esc(n === 'Draw' ? 'Draw' : OB.shortName(n))}</span><span class="ml">${esc(am(ml[i]))}</span><span class="sp">${esc(n === 'Draw' ? '' : spFor(n))}</span><span class="to">${i === 0 && to[0] ? esc(to[0].line) : ''}</span></div>`).join('');
+  if (S.focus && (g.oddsIds || []).includes(S.focus)) { S.exp[g.key] = true; S.focus = null; S.scrollTo = g.key; }
   const open = S.exp[g.key];
   return `<article class="game${open ? ' open' : ''}"><button class="crow" type="button" data-exp="${esc(g.key)}" aria-expanded="${!!open}">
     <span class="tm">${statusText(g)}</span><span class="tbl">${lines}</span>
@@ -402,6 +427,7 @@ calc();
 // ---------- settings ----------
 function openSettings() {
   $('sKey').value = S.key; $('sBooks').value = S.books; $('sAuto').value = String(S.auto); $('sPm').value = String(S.pmSec); $('sHours').value = String(S.hours); $('sDepth').value = String(S.depth); $('sBlend').value = S.blend ? '1' : '0'; $('sFees').value = Object.entries(S.fees).map(([k, v]) => k + ':' + v).join(', ');
+  scanSettingsIn();
   try { $('set').showModal(); } catch { $('set').setAttribute('open', ''); }
 }
 $('openSet').addEventListener('click', openSettings);
@@ -414,6 +440,86 @@ $('set').addEventListener('close', () => {
   S.fees = f; OB.opts.fees = f; store.set('fees', f);
   store.set('key', S.key); store.set('books', S.books); store.set('auto', S.auto); store.set('pmSec', S.pmSec); store.set('hours', S.hours);
   schedule(); if (hrsChanged) refreshPM(); render();
+});
+
+// ---------- live stale-line scan ----------
+const SC = Object.assign({ on: false, leagues: ['nfl', 'nba', 'cfb', 'cbb'], int: 60, mk: 'h2h,spreads,totals', thr: 5, stop: 1000, pre: false, beep: true }, store.get('scan', {}));
+const scan = { ev: {}, evAt: {}, pullAt: {}, live: {}, alerts: {}, seen: new Set(), busy: false, err: '' };
+const nMk = () => SC.mk.split(',').length;
+function scanCost() { return Math.round(3600 / SC.int * nMk()); }
+let audio;
+document.addEventListener('click', () => { if (!audio) try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch {} }, { once: true });
+function beep() {
+  if (!SC.beep || !audio) return;
+  try { const o = audio.createOscillator(), gn = audio.createGain(); o.frequency.value = 880; gn.gain.value = 0.15; o.connect(gn); gn.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.25); } catch {}
+}
+async function scanTick() {
+  if (!SC.on || !S.key || document.hidden || scan.busy) { scanLine(); return; }
+  if (S.credits != null && +S.credits < SC.stop) { scan.err = `Paused: under ${SC.stop} credits`; scanLine(); return; }
+  scan.busy = true;
+  try {
+    for (const id of SC.leagues) {
+      const sp = OB.SPORTS.find(x => x.id === id); if (!sp) continue;
+      const now = Date.now();
+      if (!scan.evAt[id] || now - scan.evAt[id] > 5 * 60e3) { scan.ev[id] = await OB.oddsEvents(sp, S.key); scan.evAt[id] = now; }
+      const live = (scan.ev[id] || []).filter(e => OB.isLive(sp, e.commence_time, now));
+      const soon = SC.pre ? (scan.ev[id] || []).filter(e => { const t = new Date(e.commence_time) - now; return t > 0 && t < 3 * 3600e3; }) : [];
+      scan.live[id] = live.length;
+      if (!live.length && !soon.length) { scan.alerts[id] = []; continue; }
+      if (scan.pullAt[id] && now - scan.pullAt[id] < SC.int * 1000) continue;
+      scan.pullAt[id] = now;
+      const r = await OB.oddsPull(sp, S.key, S.books.split(',').map(x => x.trim()).filter(Boolean), fetch, SC.mk);
+      if (r.remaining != null) { S.credits = r.remaining; store.set('credits', r.remaining); }
+      S.odds[id] = r.events; S.oddsAt[id] = new Date();
+      const al = OB.staleScan(r.events, sp, SC.thr, !SC.pre);
+      let fresh = false;
+      for (const a of al) if (!scan.seen.has(a.id)) { scan.seen.add(a.id); fresh = true; }
+      scan.alerts[id] = al;
+      if (fresh) beep();
+      if (id === S.sport) render();
+    }
+    scan.err = '';
+  } catch (e) { scan.err = String(e.message || e); }
+  scan.busy = false; scanLine(); drawAlerts();
+}
+function scanLine() {
+  if (!SC.on) { $('scanLine').innerHTML = ''; return; }
+  if (!S.key) { $('scanLine').innerHTML = 'Live scan: add your Odds API key in ⚙︎'; return; }
+  const parts = SC.leagues.map(id => { const sp = OB.SPORTS.find(x => x.id === id); const n = scan.live[id]; return `${esc(sp ? sp.name : id)} <b>${n == null ? '…' : n}</b>`; });
+  const liveL = SC.leagues.filter(id => scan.live[id] > 0).length;
+  $('scanLine').innerHTML = `Live scan (games in play): ${parts.join(' ')} <span>~${scanCost() * liveL} credits/hr now</span>${scan.err ? ` <span class="err">${esc(scan.err)}</span>` : ''}`;
+}
+function drawAlerts() {
+  const all = Object.values(scan.alerts).flat().sort((a, b) => b.ev - a.ev).slice(0, 6);
+  $('alerts').innerHTML = all.map(a => `<button class="al${a.live ? '' : ' pre'}" type="button" data-al="${esc(a.sport)}|${esc(a.eventId)}">
+    <b>${esc(a.label)} ${esc(OB.fmtAm(a.price))} ${esc(bn(a.book))}</b> · market ${esc(OB.fmtAm(a.consAm))} · <b>+${(a.ev * 100).toFixed(1)}%</b>
+    <small>${esc(a.title)}${a.live ? ' · live' : ' · pregame'}${a.ageS != null ? ' · price ' + (a.ageS < 90 ? a.ageS + 's' : Math.round(a.ageS / 60) + 'm') + ' old' : ''} · ${esc(a.others.map(o => bn(o.book) + ' ' + OB.fmtAm(o.am)).join(', '))}</small></button>`).join('');
+}
+$('alerts').addEventListener('click', e => {
+  const b = e.target.closest('[data-al]'); if (!b) return;
+  const [sp, ev] = b.dataset.al.split('|');
+  S.focus = ev;
+  if (S.sport !== sp) { S.sport = sp; store.set('sport', sp); for (const t of $('tabs').children) t.setAttribute('aria-pressed', t.dataset.s === sp); refreshPM(); }
+  $('q').value = ''; render();
+});
+setInterval(scanTick, 5000);
+setInterval(scanLine, 15000);
+function scanSettingsIn() {
+  $('scOn').checked = SC.on; $('scInt').value = String(SC.int); $('scMk').value = SC.mk; $('scThr').value = String(SC.thr); $('scStop').value = String(SC.stop); $('scPre').checked = SC.pre; $('scBeep').checked = SC.beep;
+  $('scLeagues').innerHTML = OB.SPORTS.map(sp => `<button class="chip" type="button" data-sl="${sp.id}" aria-pressed="${SC.leagues.includes(sp.id)}">${esc(sp.name)}</button>`).join('');
+  costNote();
+}
+function costNote() {
+  const per = Math.round(3600 / +$('scInt').value * $('scMk').value.split(',').length);
+  $('scCost').textContent = `About ${per} credits an hour per league while it has live games. 20,000 credits covers about ${Math.round(20000 / per)} league-hours a month.`;
+}
+$('scLeagues').addEventListener('click', e => { const c = e.target.closest('[data-sl]'); if (c) c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') !== 'true'); });
+['scInt', 'scMk'].forEach(id => $(id).addEventListener('change', costNote));
+$('set').addEventListener('close', () => {
+  if ($('set').returnValue !== 'save') return;
+  Object.assign(SC, { on: $('scOn').checked, int: +$('scInt').value, mk: $('scMk').value, thr: +$('scThr').value, stop: +$('scStop').value || 0, pre: $('scPre').checked, beep: $('scBeep').checked,
+    leagues: [...$('scLeagues').querySelectorAll('[data-sl]')].filter(c => c.getAttribute('aria-pressed') === 'true').map(c => c.dataset.sl) });
+  store.set('scan', SC); scan.err = ''; scanLine(); scanTick();
 });
 
 OB.opts.blend = S.blend; OB.opts.fees = S.fees;

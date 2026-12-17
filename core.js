@@ -233,8 +233,8 @@
   }
 
   // ---------- The Odds API ----------
-  async function oddsPull(sport, key, books, fetchFn = fetch) {
-    const u = `${ODDS}/sports/${sport.odds}/odds?apiKey=${encodeURIComponent(key)}&markets=h2h,spreads,totals&oddsFormat=american` +
+  async function oddsPull(sport, key, books, fetchFn = fetch, markets = 'h2h,spreads,totals') {
+    const u = `${ODDS}/sports/${sport.odds}/odds?apiKey=${encodeURIComponent(key)}&markets=${markets}&oddsFormat=american` +
       `&bookmakers=${encodeURIComponent(books.join(','))}`;
     const r = await fetchFn(u);
     const remaining = r.headers.get('x-requests-remaining'), used = r.headers.get('x-requests-used');
@@ -244,6 +244,49 @@
       throw new Error('Odds API: ' + msg);
     }
     return { events: await r.json(), remaining, used };
+  }
+  // free endpoint (0 credits): schedule only, used to see which leagues have games in progress
+  async function oddsEvents(sport, key, fetchFn = fetch) {
+    const r = await fetchFn(`${ODDS}/sports/${sport.odds}/events?apiKey=${encodeURIComponent(key)}`);
+    if (r.status === 404) return [];
+    if (!r.ok) { let msg = 'HTTP ' + r.status; try { const j = await r.json(); msg = j.message || msg; } catch {} throw new Error('Odds API: ' + msg); }
+    return r.json();
+  }
+  const GAME_HOURS = { nfl: 4, cfb: 4.2, nba: 3, cbb: 2.6, cwbb: 2.6 };
+  function isLive(sport, commence, now = Date.now()) {
+    const t = new Date(commence).getTime();
+    return t <= now && now < t + (GAME_HOURS[sport.id] || 2.3) * 3600e3;
+  }
+  // Stale-line scan: for every book price, compare to the median no-vig probability of the OTHER books
+  // quoting the same market and line. Flag when the book's (fee-adjusted) price beats that consensus by thrPct.
+  function staleScan(events, sport, thrPct = 4, liveOnly = true, now = Date.now()) {
+    const alerts = [];
+    const med = a => { const b = [...a].sort((x, y) => x - y), n = b.length; return n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; };
+    for (const e of events || []) {
+      const live = isLive(sport, e.commence_time, now);
+      if (liveOnly && !live) continue;
+      if (!live && new Date(e.commence_time) < now) continue;
+      const g = merge([], [e], sport)[0];
+      const seen = new Set();
+      for (const o of g.offers) {
+        const k = o.book + '|' + o.market + '|' + o.name + '|' + o.point;
+        if (seen.has(k)) continue; seen.add(k);
+        const others = devigList(g, o.market, o.market === 'totals' ? o.name : o.name, o.point, b => b !== o.book && b !== 'polymarket');
+        if (others.length < 2) continue;
+        const cons = med(others.map(x => x.p));
+        const net = netDec(o.book, amToDec(o.price));
+        const ev = cons * net - 1;
+        if (ev * 100 < thrPct) continue;
+        const ageS = o.at ? Math.round((now - new Date(o.at)) / 1000) : null;
+        const label = o.market === 'h2h' ? (o.name === 'Draw' ? 'Draw' : shortName(o.name) + ' ML')
+          : o.market === 'spreads' ? shortName(o.name) + ' ' + (o.point > 0 ? '+' : '') + o.point
+          : o.name + ' ' + o.point;
+        alerts.push({ id: e.id + '|' + k, eventId: e.id, sport: sport.id, title: e.away_team + ' @ ' + e.home_team, live,
+          market: o.market, label, book: o.book, price: o.price, cons, consAm: probToAm(cons), ev, ageS,
+          others: others.map(x => ({ book: x.book, am: probToAm(x.p) })) });
+      }
+    }
+    return alerts.sort((a, b) => b.ev - a.ev);
   }
 
   // attach odds events to PM games (or create book-only games)
@@ -255,11 +298,12 @@
         ((sameTeam(x.teams[0], e.home_team) && sameTeam(x.teams[1], e.away_team)) ||
          (sameTeam(x.teams[0], e.away_team) && sameTeam(x.teams[1], e.home_team))));
       if (!g) {
-        g = { key: 'odds-' + e.id, sport: sport.id, title: e.away_team + ' @ ' + e.home_team,
+        g = { key: 'odds-' + e.id, oddsIds: [], sport: sport.id, title: e.away_team + ' @ ' + e.home_team,
           teams: sport.soccer ? [e.home_team, e.away_team] : [e.away_team, e.home_team], start: t, ml: null,
           spreads: [], totals: [], offers: [], bookOnly: true };
         games.push(g);
       }
+      (g.oddsIds = g.oddsIds || []).push(e.id);
       for (const b of e.bookmakers || []) for (const mk of b.markets || []) for (const o of mk.outcomes || []) {
         g.offers.push({ book: b.key, title: b.title, market: mk.key, name: o.name, price: o.price, point: o.point, at: mk.last_update || b.last_update });
       }
@@ -391,5 +435,5 @@
     return t.length > 22 ? t.split(' ').slice(0, 2).join(' ') : t;
   }
 
-  root.OB = { feePct, netDec, conf, opts: { blend: true, fees: { kalshi: 2, polymarket: 2, polymarket_us: 2, novig: 2, prophetx: 2 } }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
+  root.OB = { oddsEvents, isLive, staleScan, feePct, netDec, conf, opts: { blend: true, fees: { kalshi: 2, polymarket: 2, polymarket_us: 2, novig: 2, prophetx: 2 } }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
 })(typeof window !== 'undefined' ? window : globalThis);
