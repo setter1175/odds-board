@@ -37,7 +37,7 @@
   const STOP = new Set(['fc', 'cf', 'afc', 'sc', 'ac', 'ssc', 'the', 'de', 'cd', 'ud', 'rc', 'rcd', 'sv', 'vfb', 'vfl', 'tsg', 'bsc', '1', 'as', 'ogc', 'losc', 'stade', 'club', 'real', 'st', 'state', 'university']);
   function toks(name) {
     return String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-      .replace(/\(w\)/g, ' ').replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+      .replace(/\(w\)/g, ' ').replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).map(t => (t === 'st' ? 'state' : t));
   }
   function sameTeam(a, b) {
     const A = toks(a), B = toks(b);
@@ -500,10 +500,21 @@
     }
     return out;
   }
+  // best name match: among sameTeam hits, the one with the most token overlap (so "Michigan" beats "Michigan State")
+  function bestMatch(list, name, key = x => x.name) {
+    const A = new Set(toks(name)); let best = null, bs = -1;
+    for (const x of list) {
+      if (!sameTeam(key(x), name)) continue;
+      const B = new Set(toks(key(x))); const inter = [...A].filter(t => B.has(t)).length;
+      const sc = inter / (A.size + B.size - inter);
+      if (sc > bs) { bs = sc; best = x; }
+    }
+    return best;
+  }
   function futureRows(pm, offers, nets) {
     const rows = (pm ? pm.outcomes : []).map(x => ({ name: x.name, pmFair: x.fair, fair: x.fair, buy: x.ask, thin: x.thin, offers: [] }));
     for (const o of offers || []) {
-      let r = rows.find(x => sameTeam(x.name, o.name));
+      let r = bestMatch(rows.filter(x => !x.bookOnly || true), o.name);
       if (!r) { r = { name: o.name, pmFair: null, fair: null, buy: null, offers: [], bookOnly: true }; rows.push(r); }
       r.offers.push(o);
     }
@@ -520,7 +531,7 @@
     const other = (nets || []).find(n => /^(other|others|field|rest)$/i.test(n.name));
     let ev = 0, covered = 0;
     for (const r of live) {
-      const n = (nets || []).find(x => !/^(other|others|field|rest)$/i.test(x.name) && sameTeam(x.name, r.name));
+      const n = bestMatch((nets || []).filter(x => !/^(other|others|field|rest)$/i.test(x.name)), r.name);
       r.net = n ? n.net : other ? other.net : null;
       if (r.net != null && r.fair != null) { ev += r.fair * r.net; covered += r.fair; }
     }
