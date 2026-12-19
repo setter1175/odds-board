@@ -198,7 +198,8 @@ const S = {
 };
 
 // ---------- tabs ----------
-$('tabs').innerHTML = OB.SPORTS.map(s => `<button class="tab" type="button" data-s="${s.id}" aria-pressed="${s.id === S.sport}">${s.name}</button>`).join('');
+const FUT = { id: 'fut', name: 'Futures' };
+$('tabs').innerHTML = [...OB.SPORTS, FUT].map(s => `<button class="tab" type="button" data-s="${s.id}" aria-pressed="${s.id === S.sport}">${s.name}</button>`).join('');
 $('tabs').addEventListener('click', e => {
   const b = e.target.closest('.tab'); if (!b) return;
   S.sport = b.dataset.s; store.set('sport', S.sport);
@@ -207,9 +208,53 @@ $('tabs').addEventListener('click', e => {
 });
 
 // ---------- data ----------
-const sport = () => OB.SPORTS.find(s => s.id === S.sport);
+const sport = () => OB.SPORTS.find(s => s.id === S.sport) || FUT;
+S.fut = store.get('fut', 'cfp'); S.futPm = {}; S.futOdds = {};
+async function refreshFut() {
+  const f = OB.FUTURES.find(x => x.id === S.fut) || OB.FUTURES[0];
+  if (S.busy['fut']) return; S.busy['fut'] = true;
+  try { S.futPm[f.id] = await OB.pmFuture(f, +S.depth); S.pmAt = new Date(); S.pmErr = ''; } catch (e) { S.pmErr = String(e.message || e); }
+  S.busy['fut'] = false; if (S.sport === 'fut') render();
+}
+async function pullFut() {
+  const f = OB.FUTURES.find(x => x.id === S.fut) || OB.FUTURES[0];
+  $('pullBooks').textContent = 'Pulling…';
+  try {
+    const r = await OB.oddsOutrights(f, S.key, S.books.split(',').map(x => x.trim()).filter(Boolean));
+    S.futOdds[f.id] = r.offers; S.oddsAt['fut'] = new Date(); S.oddsErr = r.note || '';
+    if (r.remaining != null) { S.credits = r.remaining; store.set('credits', r.remaining); }
+  } catch (e) { S.oddsErr = String(e.message || e); }
+  $('pullBooks').textContent = 'Pull books'; render();
+}
+function renderFut() {
+  const f = OB.FUTURES.find(x => x.id === S.fut) || OB.FUTURES[0];
+  const pm = S.futPm[f.id];
+  const netsTxt = store.get('nets.' + f.id, '');
+  const fr = OB.futureRows(pm, S.futOdds[f.id], OB.parseNets(netsTxt));
+  const chips = OB.FUTURES.map(x => `<button class="chip" type="button" data-fut="${x.id}" aria-pressed="${x.id === f.id}">${esc(x.name)}</button>`).join('');
+  const usd = n => n == null ? '' : (n < 0 ? '−$' : '+$') + Math.abs(Math.round(n)).toLocaleString();
+  const rows = fr.rows.map((r, i) => {
+    const b = r.offers[0];
+    const id = 'fut#' + i; ROWS[id] = { g: { title: f.name }, r: { label: r.name, fair: r.fair, offers: r.offers, pmBuy: r.buy, market: 'Future', conf: r.low ? 'low' : 'high' } };
+    return `<tr class="r" data-id="${esc(id)}"><td>${esc(OB.shortName(r.name))}</td>
+      <td class="${r.low ? 'dim' : ''}">${esc(OB.fmtPct(r.fair))}<span class="bk">${esc(OB.fmtAm(OB.probToAm(r.fair)))}${r.thin ? ' <b class="warn">!</b>' : ''}${r.low ? ' books' : ''}</span></td>
+      <td>${r.buy == null ? '—' : esc(OB.fmtAm(OB.decToAm(OB.netDec('polymarket', 1 / r.buy))))}</td>
+      <td>${b ? `${esc(OB.fmtAm(b.price))} ${evHtml(b, { conf: r.low ? 'low' : 'high' })}<span class="bk">${esc(bn(b.book))}${r.offers.length > 1 ? ' · ' + r.offers.length + ' books' : ''}</span>` : '—'}</td>
+      <td class="${r.net == null ? '' : r.net >= 0 ? 'pos' : 'neg'}">${esc(usd(r.net))}</td></tr>`;
+  }).join('');
+  $('list').innerHTML = `<div class="chips" style="margin-bottom:10px">${chips}</div>
+    ${pm ? '' : '<div class="empty">Loading Polymarket…</div>'}
+    ${fr.ev != null ? `<p class="note" style="padding:0 2px 8px;font-size:14px;color:var(--ink)">Your book at fair: <b class="${fr.ev >= 0 ? 'pos' : 'neg'}">${esc(usd(fr.ev))}</b> expected</p>` : ''}
+    <article class="game"><table><thead><tr><th>Team</th><th>Fair</th><th>PM net</th><th>Best book · EV</th><th>My net</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="note" style="padding-top:8px">Fair = Polymarket mids, normalised to 100%. PM net = top ask after fee. ! = a $${esc(S.depth)} order would move the price. "books" = no Polymarket price, so fair is the books' no-vig average. Pull books costs 1 credit.${pm ? ` <a href="${esc(pm.url)}" target="_blank" rel="noopener" style="color:var(--good)">Polymarket ↗</a>` : ''}</p></article>
+    <details class="game" style="padding:10px 12px" ${netsTxt ? '' : 'open'}><summary style="cursor:pointer">My nets for ${esc(f.name)}</summary>
+      <p class="note" style="padding:6px 0">One team per line, like "Georgia: +4053". Add "Other: -4072" for everyone not listed. Saved only in this browser.</p>
+      <textarea id="nets" rows="8" style="width:100%;background:var(--bg);color:var(--ink);border:1px solid #2c3a75;border-radius:8px;padding:8px;font-size:16px">${esc(netsTxt)}</textarea>
+      <button class="btn" type="button" id="saveNets" style="margin-top:8px">Save nets</button></details>`;
+}
 async function refreshPM() {
   const sp = sport();
+  if (sp.id === 'fut') return refreshFut();
   if (S.busy[sp.id]) return; S.busy[sp.id] = true;
   try {
     const m = await OB.pmMarkets(sp, fetch, +S.hours);
@@ -222,6 +267,7 @@ async function refreshPM() {
 async function pullBooks() {
   const sp = sport();
   if (!S.key) { openSettings(); return; }
+  if (sp.id === 'fut') return pullFut();
   $('pullBooks').textContent = 'Pulling…';
   try {
     const r = await OB.oddsPull(sp, S.key, S.books.split(',').map(s => s.trim()).filter(Boolean));
@@ -240,6 +286,7 @@ function schedule() {
   if (+S.auto && S.key) bookTimer = setInterval(() => { if (!document.hidden) pullBooks(); }, S.auto * 1000);
 }
 function maybeAutoBooks(tabChange) {
+  if (S.sport === 'fut') return;
   if (+S.auto && S.key) { const t = S.oddsAt[S.sport]; if (!t || Date.now() - t > S.auto * 1000) pullBooks(); }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshPM(); maybeAutoBooks(); } });
@@ -260,6 +307,8 @@ setInterval(status, 1000);
 
 let ROWS = {};
 function render() {
+  if (S.sport === 'fut') { status(); ROWS = {}; $('q').parentElement.style.display = 'none'; renderFut(); return; }
+  $('q').parentElement.style.display = '';
   status();
   const sp = sport();
   const pm = S.pm[sp.id];
@@ -371,6 +420,9 @@ function srcNote(rows) {
   return `<p class="note">Fair: ${r ? esc(r.src.split('+').map(b => b === 'PM' ? 'Polymarket ($' + S.depth + ' depth)' : bn(b)).join(', ')) : 'none'}${t ? '. ! = thin Polymarket book, so weight it less' : ''}${rows.some(x => x.conf === 'low') ? '. Low confidence: no Polymarket or Pinnacle price at this line, so EVs are shown grey and left out of Edge' : ''}.</p>`;
 }
 $('list').addEventListener('click', e => {
+  const fc = e.target.closest('[data-fut]');
+  if (fc) { S.fut = fc.dataset.fut; store.set('fut', S.fut); render(); refreshFut(); return; }
+  if (e.target.id === 'saveNets') { store.set('nets.' + S.fut, $('nets').value); render(); return; }
   const ex = e.target.closest('[data-exp]');
   if (ex) { const k = ex.dataset.exp; S.exp[k] = !S.exp[k]; render(); return; }
   const ob = e.target.closest('[data-open]');

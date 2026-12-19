@@ -435,5 +435,99 @@
     return t.length > 22 ? t.split(' ').slice(0, 2).join(' ') : t;
   }
 
-  root.OB = { oddsEvents, isLive, staleScan, feePct, netDec, conf, opts: { blend: true, fees: { kalshi: 2, polymarket: 2, polymarket_us: 2, novig: 2, prophetx: 2 } }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
+
+  // ---------- futures ----------
+  const FUTURES = [
+    { id: 'sb', name: 'Super Bowl', pm: 'pro-football-2027-champion-20260729185915366', odds: 'americanfootball_nfl_super_bowl_winner' },
+    { id: 'cfp', name: 'CFP title', pm: 'ncaa-football-2026-national-champion', odds: 'americanfootball_ncaaf_championship_winner' },
+    { id: 'ncaam', name: 'NCAAM title', pm: '2027-mens-college-basketball-national-champion', odds: 'basketball_ncaab_championship_winner' },
+    { id: 'nba', name: 'NBA title', pm: 'nba-2027-champion', odds: 'basketball_nba_championship_winner' },
+  ];
+  async function pmFuture(f, usd = 500, fetchFn = fetch) {
+    const r = await fetchFn(`${GAMMA}/events?slug=${encodeURIComponent(f.pm)}`);
+    if (!r.ok) throw new Error('Polymarket HTTP ' + r.status);
+    const e = (await r.json())[0];
+    if (!e) throw new Error('Polymarket market not found');
+    const recs = [];
+    for (const m of e.markets || []) {
+      const name = m.groupItemTitle || '';
+      if (m.closed || m.acceptingOrders === false || /^(other|team [a-z0-9]+)$/i.test(name)) continue;
+      const bid = +m.bestBid || 0, ask = m.bestAsk == null ? null : +m.bestAsk;
+      if (!(bid > 0) || ask == null || ask >= 1) continue;
+      recs.push({ name, bid, ask, mid: (bid + ask) / 2, width: ask - bid, tok: parse(m.clobTokenIds)[0] });
+    }
+    if (usd > 1 && recs.length) {
+      const books = {};
+      for (let i = 0; i < recs.length; i += 100) {
+        const c = recs.slice(i, i + 100);
+        const rr = await fetchFn('https://clob.polymarket.com/books', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c.map(x => ({ token_id: x.tok }))) });
+        if (rr.ok) for (const b of await rr.json()) books[b.asset_id] = b;
+      }
+      for (const x of recs) {
+        const b = books[x.tok]; if (!b) continue;
+        const bids = [...b.bids].sort((p, q) => q.price - p.price), asks = [...b.asks].sort((p, q) => p.price - q.price);
+        if (!bids.length || !asks.length) continue;
+        const ab = fillAvg(bids, usd), aa = fillAvg(asks, usd);
+        x.thin = ab == null || aa == null || aa - +asks[0].price > 0.015 || +bids[0].price - ab > 0.015;
+        // fair stays on top-of-book mids (depth on longshots inflates their mids and distorts the normalisation);
+        // the $ size sets the buy price and the thin flag
+        x.fillAsk = aa; // YES-book only; Polymarket's neg-risk matching adds liquidity this misses, so buy price stays top-of-book
+      }
+    }
+    const sum = recs.reduce((a, x) => a + x.mid, 0);
+    for (const x of recs) x.fair = sum > 0 ? x.mid / sum : null;
+    return { title: e.title, outcomes: recs.sort((a, b) => b.fair - a.fair), url: 'https://polymarket.com/event/' + e.slug };
+  }
+  async function oddsOutrights(f, key, books, fetchFn = fetch) {
+    const u = `${ODDS}/sports/${f.odds}/odds?apiKey=${encodeURIComponent(key)}&markets=outrights&oddsFormat=american&bookmakers=${encodeURIComponent(books.join(','))}`;
+    const r = await fetchFn(u);
+    const remaining = r.headers.get('x-requests-remaining');
+    if (r.status === 404) return { offers: [], remaining, note: 'The Odds API has no ' + f.name + ' market right now' };
+    if (!r.ok) { let msg = 'HTTP ' + r.status; try { const j = await r.json(); msg = j.message || msg; } catch {} throw new Error('Odds API: ' + msg); }
+    const offers = [];
+    for (const e of await r.json()) for (const b of e.bookmakers || []) for (const mk of b.markets || []) {
+      const imp = (mk.outcomes || []).map(o => 1 / amToDec(o.price)), tot = imp.reduce((a, x) => a + x, 0);
+      (mk.outcomes || []).forEach((o, i) => offers.push({ book: b.key, name: o.name, price: o.price, at: mk.last_update, devig: tot ? imp[i] / tot : null, hold: tot - 1 }));
+    }
+    return { offers, remaining };
+  }
+  // nets: "Team: +1234" per line; "other"/"field" applies to anyone unlisted
+  function parseNets(txt) {
+    const out = [];
+    for (const line of String(txt || '').split(/\n/)) {
+      const m = line.match(/^\s*(.+?)[\s:,=]+([+-]?)\$?([\d,]+(?:\.\d+)?)\s*$/);
+      if (m) out.push({ name: m[1].trim(), net: (m[2] === '-' ? -1 : 1) * +m[3].replace(/,/g, '') });
+    }
+    return out;
+  }
+  function futureRows(pm, offers, nets) {
+    const rows = (pm ? pm.outcomes : []).map(x => ({ name: x.name, pmFair: x.fair, fair: x.fair, buy: x.ask, thin: x.thin, offers: [] }));
+    for (const o of offers || []) {
+      let r = rows.find(x => sameTeam(x.name, o.name));
+      if (!r) { r = { name: o.name, pmFair: null, fair: null, buy: null, offers: [], bookOnly: true }; rows.push(r); }
+      r.offers.push(o);
+    }
+    for (const r of rows) {
+      if (r.fair == null) {
+        const ps = r.offers.map(o => o.devig).filter(x => x != null);
+        r.fair = ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null; r.low = true;
+      }
+      r.offers = r.offers.map(o => ({ ...o, ev: r.fair == null ? null : r.fair * netDec(o.book, amToDec(o.price)) - 1 }))
+        .sort((a, b) => (b.ev ?? -9) - (a.ev ?? -9));
+    }
+    // drop book-only longshots the exchanges have already ruled out
+    const live = rows.filter(r => !r.bookOnly || (r.fair != null && r.fair > 0.0005 && pm == null) || (pm && r.fair > 0.002));
+    const other = (nets || []).find(n => /^(other|others|field|rest)$/i.test(n.name));
+    let ev = 0, covered = 0;
+    for (const r of live) {
+      const n = (nets || []).find(x => !/^(other|others|field|rest)$/i.test(x.name) && sameTeam(x.name, r.name));
+      r.net = n ? n.net : other ? other.net : null;
+      if (r.net != null && r.fair != null) { ev += r.fair * r.net; covered += r.fair; }
+    }
+    if (other && covered < 1) ev += (1 - covered) * other.net;
+    live.sort((a, b) => (b.fair ?? 0) - (a.fair ?? 0));
+    return { rows: live, ev: (nets || []).length ? ev : null };
+  }
+
+  root.OB = { FUTURES, pmFuture, oddsOutrights, parseNets, futureRows, oddsEvents, isLive, staleScan, feePct, netDec, conf, opts: { blend: true, fees: { kalshi: 2, polymarket: 2, polymarket_us: 2, novig: 2, prophetx: 2 } }, SHARP, pmDepth, devigList, SPORTS, amToDec, decToAm, probToAm, fmtAm, fmtPct, boost, sameTeam, pmMarkets, pmGames, oddsPull, merge, rows, ladders, shortName, bookFair };
 })(typeof window !== 'undefined' ? window : globalThis);
